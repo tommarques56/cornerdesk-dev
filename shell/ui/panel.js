@@ -149,10 +149,7 @@ function revealSelected() {
   if (hit) invoke("reveal", { path: hit.path }).catch(failed);
 }
 
-/// The same search in the window, for a bigger look (only one kind, if given).
-function openInWindow(kind) {
-  invoke("open_window", { query: $query.value.trim(), kind: kind ?? null }).catch(failed);
-}
+
 
 // MARK: Drawing
 
@@ -197,13 +194,7 @@ function renderList() {
   for (const group of state.groups) {
     $list.append(element("div", "group-title", group.title));
     for (const hit of group.rows) $list.append(row(hit));
-    // More of this kind than the panel has room for: all of them in the window.
-    if (group.total > group.rows.length && FILTER_OF[group.title]) {
-      const more = element("div", "more", `Show all ${group.total} ${group.title.toLowerCase()}…`);
-      more.title = `Open them in the CornerDesk window (${MOD}O shows everything)`;
-      more.onclick = () => openInWindow(FILTER_OF[group.title]);
-      $list.append(more);
-    }
+
   }
   if (state.weaker.length) {
     const fold = element("div", "weaker" + (state.showWeaker ? " open" : "") + (state.selection === WEAKER ? " selected" : ""));
@@ -484,12 +475,7 @@ document.addEventListener("keydown", (event) => {
       if (!modifier || event.altKey || event.shiftKey || state.selection === WEAKER) return;
       copyResult(event, selectedHit(), state.navigated);
       break;
-    case "o":
-    case "O":
-      if (!modifier || event.altKey || event.shiftKey) return;
-      event.preventDefault();
-      openInWindow();
-      break;
+
   }
 });
 

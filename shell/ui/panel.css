@@ -9,9 +9,9 @@
   --leaf: #4f8058;
   --sprout: #a2c78e;
   --surface: #fbfbfb;
-  /* The glass: exactly the Mac panel's material — windowBackgroundColor at 75% over a blur of
-     what's behind it (SearchPanelView.swift: .opacity(0.75) + vibrancy). */
-  --glass: rgba(250, 250, 252, 0.75);
+  /* The glass: the Mac panel's material (SearchPanelView.swift: .opacity(0.75) + vibrancy), a touch denser here —
+     over a busy Windows desktop 75% made the text hard to read. */
+  --glass: rgba(250, 250, 252, 0.93);
   --text: #1d1d1f;
   --secondary: #6e6e73;
   --tertiary: #86868b;
@@ -32,7 +32,7 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --surface: #1f1f21;
-    --glass: rgba(30, 30, 32, 0.75);
+    --glass: rgba(30, 30, 32, 0.92);
     --text: #f2f2f7;
     --secondary: #a1a1a6;
     --tertiary: #a1a1a6;

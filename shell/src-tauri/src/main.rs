@@ -601,10 +601,11 @@ fn later(app: &AppHandle, work: impl FnOnce(&AppHandle) + Send + 'static) {
     });
 }
 
-/// The window, or setup while CornerDesk isn't set up (the tray's Open CornerDesk, a click on the tray icon, a second launch).
+/// Settings, or setup while CornerDesk isn't set up (a click on the tray icon, a second launch). The big search window
+/// is gone: Ctrl+Shift+Space (the panel) searches, the app's tray and menu reach the settings.
 fn show_window_or_setup(app: &AppHandle) {
     later(app, |app| {
-        let _ = if app.state::<Arc<Shell>>().is_set_up() { show_window(app) } else { show_setup(app) };
+        let _ = if app.state::<Arc<Shell>>().is_set_up() { show_settings(app) } else { show_setup(app) };
     });
 }
 
@@ -1622,7 +1623,6 @@ fn make_tray(app: &AppHandle, shell: &Arc<Shell>) -> tauri::Result<()> {
     // The shortcut beside Search… only where CornerDesk grabs it: elsewhere the desktop has it, maybe changed there.
     let accelerator = (shell.shortcut == Method::Grab).then(|| shell.hotkey());
     let search = MenuItem::with_id(app, "search", "Search…", true, accelerator.as_deref())?;
-    let open = MenuItem::with_id(app, "open", "Open CornerDesk", true, None::<&str>)?;
     let folders = MenuItem::with_id(app, "folders", "Choose Folders…", true, None::<&str>)?;
     let index = MenuItem::with_id(app, "index", "Index Now", true, None::<&str>)?;
     let pause = MenuItem::with_id(app, "pause", "Pause Indexing", true, None::<&str>)?;
@@ -1632,7 +1632,7 @@ fn make_tray(app: &AppHandle, shell: &Arc<Shell>) -> tauri::Result<()> {
     let separator = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(
         app,
-        &[&status, &separator, &search, &open, &folders, &index, &pause, &settings, &check,
+        &[&status, &separator, &search, &folders, &index, &pause, &settings, &check,
           &PredefinedMenuItem::separator(app)?, &quit_item],
     )?;
     // CornerDesk's logo, in its colors (tray_icon.rs).
@@ -1645,7 +1645,6 @@ fn make_tray(app: &AppHandle, shell: &Arc<Shell>) -> tauri::Result<()> {
         .show_menu_on_left_click(cfg!(target_os = "macos"))
         .on_menu_event(|app, event| match event.id().as_ref() {
             "search" => show_panel(app),
-            "open" => show_window_or_setup(app),
             "folders" => later(app, |app| {
                 let _ = show_setup(app);
             }),
