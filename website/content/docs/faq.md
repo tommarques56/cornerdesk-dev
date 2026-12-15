@@ -1,6 +1,6 @@
 +++
 title = "FAQ"
-description = "Short answers to the questions people ask about DigUp: privacy, speed and size, files and languages, and the three systems."
+description = "Short answers to the questions people ask about CornerDesk: privacy, speed and size, files and languages, and the three systems."
 section = "Help"
 order = 2
 kind = "faq"

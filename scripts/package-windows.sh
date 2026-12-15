@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds DigUp's Windows installer: the Tauri shell (shell/) with DigUp's helper, llama.cpp, PDFium, the Swift and C++
+# Builds CornerDesk's Windows installer: the Tauri shell (shell/) with CornerDesk's helper, llama.cpp, PDFium, the Swift and C++
 # runtimes and ffmpeg in its helper folder, as an NSIS installer that installs for the current user (no admin prompt).
 # Run it in Git for Windows' bash inside a Visual Studio developer environment, after scripts/fetch-vendor.sh,
 # scripts/build-llama.sh and scripts/build-ffmpeg.sh (that one in MSYS2's MINGW64 shell). Needs Swift, Rust, Python and
@@ -10,9 +10,9 @@ cd "$(dirname "$0")/.."
 [[ -x Vendor/ffmpeg/bin/ffmpeg.exe ]] || { echo "no Vendor/ffmpeg/bin/ffmpeg.exe: run scripts/build-ffmpeg.sh in MSYS2" >&2; exit 1; }
 TAURI_CLI=2.12.2
 
-swift build -c release --product digup
+swift build -c release --product cornerdesk
 
-# What the installer puts beside DigUp.exe, in helper\ ("DigUp.exe" and "digup.exe" can't share a folder): the helper
+# What the installer puts beside CornerDesk.exe, in helper\ ("CornerDesk.exe" and "cornerdesk.exe" can't share a folder): the helper
 # finds the DLLs, llama.cpp's backends and ffmpeg in its own folder. The C++ runtime goes with them, so nothing needs
 # installing first; the shell itself links its C runtime statically (.cargo/config.toml).
 swift_root=$(cd "$(dirname "$(command -v swift)")/../../../.." && pwd)   # …/Swift from …/Swift/Toolchains/*/usr/bin
@@ -21,7 +21,7 @@ crt=$(ls -d "$(cygpath "$VCToolsRedistDir")"x64/Microsoft.VC*.CRT | tail -1)   #
 helper=shell/src-tauri/helper
 rm -rf "$helper"
 mkdir -p "$helper"
-cp .build/release/digup.exe Vendor/llama/lib/*.dll Vendor/pdfium/bin/pdfium.dll "$helper/"
+cp .build/release/cornerdesk.exe Vendor/llama/lib/*.dll Vendor/pdfium/bin/pdfium.dll "$helper/"
 cp "$swift_runtime"/*.dll "$helper/"
 cp "$crt"/*.dll "$helper/"   # over the Swift runtime's copies of the same: the newer C++ runtime
 cp Vendor/ffmpeg/bin/ffmpeg.exe Vendor/ffmpeg/bin/ffprobe.exe "$helper/"   # the small static build, no DLLs

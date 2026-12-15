@@ -1,6 +1,6 @@
 +++
-title = "What DigUp reads"
-description = "Every kind of file DigUp reads on each system, what it reads from it, and what it leaves out."
+title = "What CornerDesk reads"
+description = "Every kind of file CornerDesk reads on each system, what it reads from it, and what it leaves out."
 section = "Your files"
 order = 2
 +++
@@ -18,7 +18,7 @@ order = 2
 | Video | MP4, MOV, M4V, and on Windows and Linux also MKV, WebM, AVI, WMV and more | A frame every few seconds, one per shot, plus the soundtrack as audio |
 | Code (only with code search) | Source files, YAML, TOML, notebooks, a repository's docs | Stretches of whole lines, notebook cells without outputs |
 
-On a Mac, DigUp reads pictures, audio and video with macOS's own frameworks, so it reads the formats macOS itself opens. On Windows and Linux it reads them with FFmpeg, PDFium and stb.
+On a Mac, CornerDesk reads pictures, audio and video with macOS's own frameworks, so it reads the formats macOS itself opens. On Windows and Linux it reads them with FFmpeg, PDFium and stb.
 
 ## Screenshots
 
@@ -37,4 +37,4 @@ Audio and video of any length are read whole. A PDF over 50 pages gets its first
 
 ## Not read
 
-Pages, Keynote and Numbers files, EPUB books, email (mail apps keep it in their own stores), archives like zip, apps, and code outside the folders you pick for code search. DigUp never reads keys or certificates, and never changes, moves or uploads any file.
+Pages, Keynote and Numbers files, EPUB books, email (mail apps keep it in their own stores), archives like zip, apps, and code outside the folders you pick for code search. CornerDesk never reads keys or certificates, and never changes, moves or uploads any file.

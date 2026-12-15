@@ -47,19 +47,19 @@ Download the installer only from the [download page](/download/#windows) or GitH
 [[problem]]
 id = "mac-requirements"
 area = "installing"
-title = "DigUp won't open on my Mac"
+title = "CornerDesk won't open on my Mac"
 platforms = ["mac"]
 body = """
-DigUp needs {{ site.requirements.mac }}; it doesn't run on Intel Macs. If your Mac fits and DigUp still won't open, note any message macOS shows and include it in a [bug report](/docs/report-a-bug/).
+CornerDesk needs {{ site.requirements.mac }}; it doesn't run on Intel Macs. If your Mac fits and CornerDesk still won't open, note any message macOS shows and include it in a [bug report](/docs/report-a-bug/).
 """
 
 [[problem]]
 id = "linux-package-name"
 area = "installing"
-title = "apt can't find or remove digup"
+title = "apt can't find or remove cornerdesk"
 platforms = ["linux"]
 body = """
-The package is called `dig-up`, because Debian already has an unrelated `digup`. Remove it with `sudo apt remove dig-up`.
+The package is called `cornerdesk`, because Debian already has an unrelated `cornerdesk`. Remove it with `sudo apt remove cornerdesk`.
 """
 
 [[problem]]
@@ -68,17 +68,17 @@ area = "model"
 title = "The model download fails or is blocked"
 platforms = ["mac", "windows", "linux"]
 body = """
-DigUp downloads two files from Hugging Face, once ({{ site.model.download }} together). Some networks block Hugging Face, and a firewall or a proxy can stop the download. A download that only stopped partway resumes where it left off when DigUp opens again.
+CornerDesk downloads two files from Hugging Face, once ({{ site.model.download }} together). Some networks block Hugging Face, and a firewall or a proxy can stop the download. A download that only stopped partway resumes where it left off when CornerDesk opens again.
 
-On a Mac, download the two files on another network and choose them with **Use Files…** in Settings → Storage; **Copy Links** there copies their addresses. DigUp checks each file's size and SHA-256 before it uses it.
+On a Mac, download the two files on another network and choose them with **Use Files…** in Settings → Storage; **Copy Links** there copies their addresses. CornerDesk checks each file's size and SHA-256 before it uses it.
 
-On every system, DigUp also takes the files from the Hugging Face cache on your computer when they're there. With the [Hugging Face CLI](https://huggingface.co/docs/huggingface_hub/guides/cli), on a network that reaches Hugging Face:
+On every system, CornerDesk also takes the files from the Hugging Face cache on your computer when they're there. With the [Hugging Face CLI](https://huggingface.co/docs/huggingface_hub/guides/cli), on a network that reaches Hugging Face:
 
 ```sh
 hf download {{ site.model.gguf }} {{ site.model.text_file }} {{ site.model.mmproj_file }} --revision {{ site.model.revision }}
 ```
 
-Then open DigUp again.
+Then open CornerDesk again.
 """
 
 [[problem]]
@@ -88,7 +88,7 @@ title = "On Linux, the model download stops after each file"
 platforms = ["linux"]
 fixed = { linux = "0.7.0-beta.2" }
 body = """
-On some distributions, Debian 13 and Ubuntu 26.04 among them, the download stopped after each file it finished, and DigUp had to be opened again to go on. It finishes in one go since 0.7.0-beta.2, and since 0.7.0-beta.3 DigUp checks the files once more before calling a download failed. Update to the latest beta.
+On some distributions, Debian 13 and Ubuntu 26.04 among them, the download stopped after each file it finished, and CornerDesk had to be opened again to go on. It finishes in one go since 0.7.0-beta.2, and since 0.7.0-beta.3 CornerDesk checks the files once more before calling a download failed. Update to the latest beta.
 """
 
 [[problem]]
@@ -100,7 +100,7 @@ body = """
 A few things explain most cases:
 
 - The model isn't in yet. Until both files are downloaded, only file names are searchable and nothing counts as indexed.
-- The files aren't of a kind DigUp reads, or they're in a part of the folder it leaves out. Click "N not read" next to the folder in Settings → Folders to see why: inside code projects, only in the cloud, types DigUp doesn't read, or folders that look like datasets.
+- The files aren't of a kind CornerDesk reads, or they're in a part of the folder it leaves out. Click "N not read" next to the folder in Settings → Folders to see why: inside code projects, only in the cloud, types CornerDesk doesn't read, or folders that look like datasets.
 - Code folders are read after your other folders, so they show nothing at first.
 - Indexing is paused or waiting: for a charger on a Mac, for the hours you set, or for Low Power Mode to end.
 
@@ -125,7 +125,7 @@ area = "indexing"
 title = "Files in iCloud Drive, OneDrive or Google Drive aren't found"
 platforms = ["mac", "windows"]
 body = """
-DigUp reads only the files that are on your computer, and never downloads one that lives only in the cloud. Make the folder available offline in the service's app ("Keep Downloaded" in iCloud Drive, "Always keep on this device" in OneDrive), and DigUp reads its files at its next check. Settings → Folders counts such files under "not read".
+CornerDesk reads only the files that are on your computer, and never downloads one that lives only in the cloud. Make the folder available offline in the service's app ("Keep Downloaded" in iCloud Drive, "Always keep on this device" in OneDrive), and CornerDesk reads its files at its next check. Settings → Folders counts such files under "not read".
 """
 
 [[problem]]
@@ -146,7 +146,7 @@ area = "indexing"
 title = "Indexing seems stuck on one file"
 platforms = ["mac", "windows", "linux"]
 body = """
-If reading one file runs away (a damaged PDF once took tens of gigabytes inside the system's own reader), DigUp stops it, skips that file and goes on. Pause and Quit work even while it's on a difficult file.
+If reading one file runs away (a damaged PDF once took tens of gigabytes inside the system's own reader), CornerDesk stops it, skips that file and goes on. Pause and Quit work even while it's on a difficult file.
 
 If the same file stops indexing again and again, its name is in the logs. A [bug report](/docs/report-a-bug/) with the kind of file and the log lines helps; whether to share the file itself is up to you.
 """
@@ -161,7 +161,7 @@ It can, once. On a processor alone a picture takes a few seconds, so a large pho
 
 - Skip subfolders you don't need searched, like years of raw footage, in Settings → Folders.
 - Let it run at night with Index only at set hours.
-- On Windows and Linux, check that DigUp uses your graphics card: the last line of `speed.log` says `"device": "gpu"` or `"cpu"`.
+- On Windows and Linux, check that CornerDesk uses your graphics card: the last line of `speed.log` says `"device": "gpu"` or `"cpu"`.
 
 You can search while it runs; the newest files go first.
 """
@@ -169,11 +169,11 @@ You can search while it runs; the newest files go first.
 [[problem]]
 id = "battery-drain"
 area = "indexing"
-title = "DigUp drains the battery or keeps the CPU busy after the first pass"
+title = "CornerDesk drains the battery or keeps the CPU busy after the first pass"
 platforms = ["mac"]
 fixed = { mac = "0.6.2" }
 body = """
-Two causes are fixed: a folder where something rewrites files all the time (a database, logs, a build) made DigUp check every folder every few seconds, and iCloud Drive or Google Drive folders made every check take minutes. Update to the latest version.
+Two causes are fixed: a folder where something rewrites files all the time (a database, logs, a build) made CornerDesk check every folder every few seconds, and iCloud Drive or Google Drive folders made every check take minutes. Update to the latest version.
 
 The first pass itself is heavy. To keep it off battery, turn off Index on battery power in Settings → Folders, or keep it to the night with Index only at set hours.
 """
@@ -181,7 +181,7 @@ The first pass itself is heavy. To keep it off battery, turn off Index on batter
 [[problem]]
 id = "idle-memory"
 area = "indexing"
-title = "DigUp keeps memory in use while idle"
+title = "CornerDesk keeps memory in use while idle"
 platforms = ["mac", "linux"]
 fixed = { linux = "0.7.0-beta.3" }
 body = """
@@ -194,7 +194,7 @@ area = "searching"
 title = "Indexing finished, but searches find nothing or the wrong files"
 platforms = ["windows", "linux"]
 body = """
-Some graphics cards give empty or wrong results with the model. Turn on Settings → General → **Run the model on the processor**. It's slower, and gives the same results as on a Mac. The last line of `speed.log`, in the logs folder, says which one DigUp used.
+Some graphics cards give empty or wrong results with the model. Turn on Settings → General → **Run the model on the processor**. It's slower, and gives the same results as on a Mac. The last line of `speed.log`, in the logs folder, says which one CornerDesk used.
 
 If searches still come back empty, please [report it](/docs/report-a-bug/) with the logs and your graphics card's name.
 """
@@ -207,7 +207,7 @@ platforms = ["mac", "windows", "linux"]
 body = """
 First check that it was read: Settings → Folders shows each folder's count, and "N not read" says why some files weren't. During the first pass it may simply not be read yet; the newest files go first.
 
-Then describe it another way, or add a word you know is in it. [Writing a good search](/docs/search-tips/) has examples. If DigUp has read the file and a fair description still doesn't find it, a report with the kind of file and your words helps make search better.
+Then describe it another way, or add a word you know is in it. [Writing a good search](/docs/search-tips/) has examples. If CornerDesk has read the file and a fair description still doesn't find it, a report with the kind of file and your words helps make search better.
 """
 
 [[problem]]
@@ -225,7 +225,7 @@ area = "searching"
 title = "Exact words in Chinese, Japanese or Thai don't match"
 platforms = ["mac", "windows", "linux"]
 body = """
-These languages are written without spaces between words, and DigUp's keyword search doesn't split them into words yet, so most exact words in them don't match by their text. Searching by meaning works in them as in any other of the model's languages.
+These languages are written without spaces between words, and CornerDesk's keyword search doesn't split them into words yet, so most exact words in them don't match by their text. Searching by meaning works in them as in any other of the model's languages.
 """
 
 [[problem]]
@@ -234,9 +234,9 @@ area = "opening"
 title = "A video or recording opens from the start"
 platforms = ["mac", "windows", "linux"]
 body = """
-DigUp tells the app that opens the file where to start, when that app can be told: QuickTime Player and IINA on a Mac; VLC, mpv and MPC-HC on Windows; VLC and mpv on Linux. Other apps open the file from the start, and <kbd>Space</kbd> in DigUp plays it from the moment in the preview.
+CornerDesk tells the app that opens the file where to start, when that app can be told: QuickTime Player and IINA on a Mac; VLC, mpv and MPC-HC on Windows; VLC and mpv on Linux. Other apps open the file from the start, and <kbd>Space</kbd> in CornerDesk plays it from the moment in the preview.
 
-On a Mac, if QuickTime Player opens from the start, DigUp may not be allowed to control it. Turn it on in System Settings → Privacy & Security → Automation → DigUp → QuickTime Player. On Linux, a player installed as a Flatpak can't be told the moment.
+On a Mac, if QuickTime Player opens from the start, CornerDesk may not be allowed to control it. Turn it on in System Settings → Privacy & Security → Automation → CornerDesk → QuickTime Player. On Linux, a player installed as a Flatpak can't be told the moment.
 """
 
 [[problem]]
@@ -245,7 +245,7 @@ area = "opening"
 title = "A PDF opens at the first page"
 platforms = ["mac", "windows", "linux"]
 body = """
-On a Mac, Preview opens with words from the matching page in its search box and lists the matches by page in its sidebar; it doesn't jump to the page by itself. <kbd>Space</kbd> in DigUp shows Quick Look right at the page.
+On a Mac, Preview opens with words from the matching page in its search box and lists the matches by page in its sidebar; it doesn't jump to the page by itself. <kbd>Space</kbd> in CornerDesk shows Quick Look right at the page.
 
 On Windows and Linux, a PDF opens at the page in viewers that can be told one: Edge, Chrome, Firefox, Brave, Acrobat and SumatraPDF on Windows; Evince, Papers, Okular, Firefox and Chrome on Linux. Make one of them your default PDF app, or use <kbd>Space</kbd> for the preview.
 """
@@ -256,9 +256,9 @@ area = "shortcut"
 title = "The shortcut does nothing on Linux"
 platforms = ["linux"]
 body = """
-On GNOME and KDE under Wayland, apps can't set global shortcuts, so DigUp adds <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Space</kbd> to the desktop's own settings during setup. Look for it in Settings → Keyboard → Keyboard Shortcuts on GNOME, or System Settings → Shortcuts on KDE, and change it there.
+On GNOME and KDE under Wayland, apps can't set global shortcuts, so CornerDesk adds <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Space</kbd> to the desktop's own settings during setup. Look for it in Settings → Keyboard → Keyboard Shortcuts on GNOME, or System Settings → Shortcuts on KDE, and change it there.
 
-On other Wayland desktops, like Sway or Hyprland, bind a shortcut yourself: Settings in DigUp shows the command, DigUp's path followed by `--toggle`.
+On other Wayland desktops, like Sway or Hyprland, bind a shortcut yourself: Settings in CornerDesk shows the command, CornerDesk's path followed by `--toggle`.
 """
 
 [[problem]]
@@ -276,7 +276,7 @@ area = "shortcut"
 title = "The shortcut opens something else"
 platforms = ["mac", "windows", "linux"]
 body = """
-Another app may use the same keys. Choose another shortcut in Settings → General (on GNOME and KDE under Wayland, in the desktop's keyboard settings). DigUp refuses a shortcut the system already uses, and says why.
+Another app may use the same keys. Choose another shortcut in Settings → General (on GNOME and KDE under Wayland, in the desktop's keyboard settings). CornerDesk refuses a shortcut the system already uses, and says why.
 """
 
 [[problem]]
@@ -285,14 +285,14 @@ area = "updates"
 title = "The .deb doesn't update itself"
 platforms = ["linux"]
 body = """
-That's expected: a .deb is installed with apt, so DigUp tells you when there's a new version and opens its release page. Download the new .deb and install it over the old one with `sudo apt install ./DigUp_x.y.z_amd64.deb`. The AppImage updates itself with one click.
+That's expected: a .deb is installed with apt, so CornerDesk tells you when there's a new version and opens its release page. Download the new .deb and install it over the old one with `sudo apt install ./CornerDesk_x.y.z_amd64.deb`. The AppImage updates itself with one click.
 """
 
 [[problem]]
 id = "brew-upgrade"
 area = "updates"
-title = "brew upgrade doesn't update DigUp"
+title = "brew upgrade doesn't update CornerDesk"
 platforms = ["mac"]
 body = """
-DigUp updates itself, so Homebrew leaves it to do that and `brew upgrade` skips it. Use DigUp → Check for Updates…, or leave Check for updates automatically on in Settings → General.
+CornerDesk updates itself, so Homebrew leaves it to do that and `brew upgrade` skips it. Use CornerDesk → Check for Updates…, or leave Check for updates automatically on in Settings → General.
 """

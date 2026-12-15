@@ -9,7 +9,7 @@ order = 1
 
 Press <kbd>⇧</kbd><kbd>⌘</kbd><kbd>Space</kbd> on a Mac, or <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Space</kbd> on Windows and Linux, in any app. Describe what you're looking for, and results come as you type: on the left grouped by kind, on the right the one you've selected, big.
 
-<figure><img src="/assets/img/shots/mac-video-moment.jpg" alt="DigUp's search panel on a Mac: the search 'zebra in a video', a video selected on the left, and on the right its frame at 0:42 with the line 'Matches the frame at 0:42'" width="1600" height="818" loading="lazy"><figcaption>The panel on a Mac, with the moment a video matched.</figcaption></figure>
+<figure><img src="/assets/img/shots/mac-video-moment.jpg" alt="CornerDesk's search panel on a Mac: the search 'zebra in a video', a video selected on the left, and on the right its frame at 0:42 with the line 'Matches the frame at 0:42'" width="1600" height="818" loading="lazy"><figcaption>The panel on a Mac, with the moment a video matched.</figcaption></figure>
 
 The preview shows the part that matched: the video frame at the moment, the page of a PDF with your words marked, the passage of a document, the picture or the screenshot. A recording plays from the moment, right in the preview. Under it, a line says why the result is there: "Matches the frame at 0:42", "Matches what's heard at 7:55", "Matches the text on page 4", or "Has your words" when it's the exact words that matched.
 
@@ -32,7 +32,7 @@ You can change the shortcut in Settings → General. On GNOME and KDE under Wayl
 
 ## The search window
 
-<kbd>⌘</kbd><kbd>O</kbd> (or <kbd>Ctrl</kbd><kbd>O</kbd>) opens the same search in a window. It has filters by kind (All, Screenshots, Images, Docs, Video, Audio, and Code when [code search](/docs/code-search/) is on), a grid for pictures and screenshots, and the same preview. Opening DigUp from Applications, the Start menu or your app list shows this window too.
+<kbd>⌘</kbd><kbd>O</kbd> (or <kbd>Ctrl</kbd><kbd>O</kbd>) opens the same search in a window. It has filters by kind (All, Screenshots, Images, Docs, Video, Audio, and Code when [code search](/docs/code-search/) is on), a grid for pictures and screenshots, and the same preview. Opening CornerDesk from Applications, the Start menu or your app list shows this window too.
 
 ## While the first pass runs
 
@@ -40,4 +40,4 @@ You can search from the start. File names are searchable at once, and the newest
 
 ## Results that look wrong
 
-If a file you know is there doesn't come up, it may be in a part of a folder DigUp doesn't read, or of a kind it doesn't read. Settings → Folders shows "N not read" next to each folder, with the reasons. [Troubleshooting](/docs/troubleshooting/#indexing) covers the usual causes.
+If a file you know is there doesn't come up, it may be in a part of a folder CornerDesk doesn't read, or of a kind it doesn't read. Settings → Folders shows "N not read" next to each folder, with the reasons. [Troubleshooting](/docs/troubleshooting/#indexing) covers the usual causes.

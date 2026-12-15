@@ -1,25 +1,25 @@
 +++
 title = "Updates and versions"
-description = "How DigUp updates itself on each system, what a beta is, and how one version line covers the Mac, Windows and Linux."
+description = "How CornerDesk updates itself on each system, what a beta is, and how one version line covers the Mac, Windows and Linux."
 section = "Reference"
 order = 2
 +++
 
 ## How updates arrive
 
-Once a day, DigUp checks GitHub for a newer version. The check asks for one small file and sends nothing about your files; you can turn it off in Settings → General, and Check Now checks whenever you like.
+Once a day, CornerDesk checks GitHub for a newer version. The check asks for one small file and sends nothing about your files; you can turn it off in Settings → General, and Check Now checks whenever you like.
 
-A new version waits quietly instead of interrupting you: a dot on the menu bar icon and a line in the window on a Mac; "Update to DigUp x.y.z…" in the tray menu, a dot on the tray icon and a line in the window on Windows and Linux. Choosing it shows what changed, then installs and restarts.
+A new version waits quietly instead of interrupting you: a dot on the menu bar icon and a line in the window on a Mac; "Update to CornerDesk x.y.z…" in the tray menu, a dot on the tray icon and a line in the window on Windows and Linux. Choosing it shows what changed, then installs and restarts.
 
 | | How it updates |
 |---|---|
 | Mac | One click, in the app |
 | Windows | One click, in the app |
 | Linux, AppImage | One click, in the app |
-| Linux, .deb | DigUp opens the release page; install the new .deb over the old one |
+| Linux, .deb | CornerDesk opens the release page; install the new .deb over the old one |
 | Homebrew | Through the app; `brew upgrade` leaves it alone |
 
-Updates are signed. An installed DigUp checks the signature and refuses an update that isn't signed with the project's key.
+Updates are signed. An installed CornerDesk checks the signature and refuses an update that isn't signed with the project's key.
 
 ## Versions
 

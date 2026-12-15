@@ -5,19 +5,19 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>DigUp</string>
+	<string>CornerDesk</string>
 	<key>CFBundleExecutable</key>
-	<string>DigUp</string>
+	<string>CornerDesk</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundleIconName</key>
 	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.abdurrahim.DigUp</string>
+	<string>com.cornerdesk.app</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>DigUp</string>
+	<string>CornerDesk</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -31,21 +31,21 @@
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>DigUp asks QuickTime Player to open a recording at the moment that matched your search.</string>
+	<string>CornerDesk asks QuickTime Player to open a recording at the moment that matched your search.</string>
 	<key>NSDesktopFolderUsageDescription</key>
-	<string>DigUp indexes the folders you choose so you can search them by describing what's inside. Everything stays on this Mac.</string>
+	<string>CornerDesk indexes the folders you choose so you can search them by describing what's inside. Everything stays on this Mac.</string>
 	<key>NSDocumentsFolderUsageDescription</key>
-	<string>DigUp indexes the folders you choose so you can search them by describing what's inside. Everything stays on this Mac.</string>
+	<string>CornerDesk indexes the folders you choose so you can search them by describing what's inside. Everything stays on this Mac.</string>
 	<key>NSDownloadsFolderUsageDescription</key>
-	<string>DigUp indexes the folders you choose so you can search them by describing what's inside. Everything stays on this Mac.</string>
+	<string>CornerDesk indexes the folders you choose so you can search them by describing what's inside. Everything stays on this Mac.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSRemovableVolumesUsageDescription</key>
-	<string>DigUp indexes the folders you choose so you can search them by describing what's inside. Everything stays on this Mac.</string>
+	<string>CornerDesk indexes the folders you choose so you can search them by describing what's inside. Everything stays on this Mac.</string>
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
 	<key>SUFeedURL</key>
-	<string>https://raw.githubusercontent.com/ARahim3/DigUp/main/appcast.xml</string>
+	<string>https://raw.githubusercontent.com/cornerdesk/cornerdesk/main/appcast.xml</string>
 	<key>SUPublicEDKey</key>
 	<string>dyiW9CWkvqSnsGTWMmzmnkggQBsXpRuHCUIS2RyRkaw=</string>
 </dict>

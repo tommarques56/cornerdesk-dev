@@ -1,15 +1,15 @@
 +++
 title = "Privacy and security"
-description = "What DigUp does on the network, what it reads, what it stores and where, how its downloads and updates are signed, and how to report a problem."
+description = "What CornerDesk does on the network, what it reads, what it stores and where, how its downloads and updates are signed, and how to report a problem."
 section = "Under the hood"
 order = 2
 +++
 
-Nothing you index leaves your computer. This page says exactly what DigUp does, so you don't have to take that on trust.
+Nothing you index leaves your computer. This page says exactly what CornerDesk does, so you don't have to take that on trust.
 
 ## On the network
 
-DigUp goes online for two things only.
+CornerDesk goes online for two things only.
 
 1. The model, once. On first launch it downloads the two model files ({{ site.model.download }}) from [Hugging Face]({{ site.model.gguf_url }}), checks their size and SHA-256 against values built into the app, and keeps them. On a Mac you can also hand it files downloaded elsewhere.
 2. An update check, once a day. It asks GitHub for a small file listing the current release. The request carries what any download does, like the app's version and your system type, and nothing about your files or searches. Turn it off in Settings → General; an update is installed only when you choose it.
@@ -18,17 +18,17 @@ There's no account, no telemetry, no crash reporting and no analytics. Your sear
 
 ## What it reads
 
-Only the folders you choose, and in them only pictures, PDFs, documents, spreadsheets and slides, recordings and videos; code only in the folders you pick for code search. DigUp reads your files and never changes, moves or uploads them. It skips hidden folders like `.ssh`, app bundles, caches and developer folders, and never downloads a file that lives only in the cloud.
+Only the folders you choose, and in them only pictures, PDFs, documents, spreadsheets and slides, recordings and videos; code only in the folders you pick for code search. CornerDesk reads your files and never changes, moves or uploads them. It skips hidden folders like `.ssh`, app bundles, caches and developer folders, and never downloads a file that lives only in the cloud.
 
 Keys, certificates and similar files aren't among the kinds it reads. In code folders, files named like keys or password stores and any file holding a private key are skipped as well. A plain text document is read like any other document, so keep notes with secrets in a folder you don't choose, or skip that folder. Skipping or removing a folder takes its files out of the index right away. [Choosing folders](/docs/folders/) has the details.
 
 ## What it stores
 
-The model and the index live in DigUp's folder in your user account ([where](/docs/uninstall/)). The index is one SQLite file holding, for each file, its path, size and dates, the text read from it, for keyword search, and its points in the model's space.
+The model and the index live in CornerDesk's folder in your user account ([where](/docs/uninstall/)). The index is one SQLite file holding, for each file, its path, size and dates, the text read from it, for keyword search, and its points in the model's space.
 
-DigUp doesn't encrypt the index itself. Its folder is readable only by your user account, and on a Mac with FileVault it's on the encrypted disk like everything else. Anyone who can read it as you can also read the files it came from, but it is one consolidated copy of what's in them, so keep that in mind on a shared computer. Deleting the folder removes everything DigUp knows.
+CornerDesk doesn't encrypt the index itself. Its folder is readable only by your user account, and on a Mac with FileVault it's on the encrypted disk like everything else. Anyone who can read it as you can also read the files it came from, but it is one consolidated copy of what's in them, so keep that in mind on a shared computer. Deleting the folder removes everything CornerDesk knows.
 
-While it indexes, DigUp writes temporary resized copies of what the model reads (pictures, video frames, pieces of sound) to the system's temporary folder, and deletes them as it goes.
+While it indexes, CornerDesk writes temporary resized copies of what the model reads (pictures, video frames, pieces of sound) to the system's temporary folder, and deletes them as it goes.
 
 ## Signing and updates
 

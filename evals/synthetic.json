@@ -1,5 +1,5 @@
 {
- "base": "~/DigUpTestbed",
+ "base": "~/CornerDeskTestbed",
  "queries": [
   {
    "q": "a penguin",

@@ -1,16 +1,16 @@
 """The home page's map of meaning: real EmbeddingGemma 2 vectors of the demo files → website/content/space.json.
 
-Reads the vectors DigUp stored for the demo files (an index.sqlite: one 768-d fp16 vector per picture, video frame,
+Reads the vectors CornerDesk stored for the demo files (an index.sqlite: one 768-d fp16 vector per picture, video frame,
 30 s of sound, PDF page and passage) and a 2-D layout of them (the product video's `space.json`: UMAP with cosine
-after centering each modality, rows in the same order as the index's). Each search below is embedded by DigUp's own
-query encoder (`digup worker --text-only`, with the search prompt), ranked as DigUp's meaning score ranks (cosine
+after centering each modality, rows in the same order as the index's). Each search below is embedded by CornerDesk's own
+query encoder (`cornerdesk worker --text-only`, with the search prompt), ranked as CornerDesk's meaning score ranks (cosine
 minus the modality's average for the query, over the spread of all), and placed at the score-weighted centre of
 its six best matches. Its best files become the cards, with their real cosine similarity: up to three, and only
-those that DigUp's panel would show above its fold (at least half the best one's score). Thumbnails are cut from
+those that CornerDesk's panel would show above its fold (at least half the best one's score). Thumbnails are cut from
 the demo files themselves.
 
-usage: python website/tools/space.py --index …/index.sqlite --layout …/space.json --corpus ~/DigUpDemo \
-           --digup .build/release/digup --models .dev/models
+usage: python website/tools/space.py --index …/index.sqlite --layout …/space.json --corpus ~/CornerDeskDemo \
+           --cornerdesk .build/release/cornerdesk --models .dev/models
 """
 import argparse
 import base64
@@ -57,9 +57,9 @@ def load(index: Path):
     return segs
 
 
-def embed(texts: list[str], digup: Path, models: Path) -> np.ndarray:
-    p = subprocess.Popen([str(digup), "worker", "--text-only"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                         stderr=subprocess.DEVNULL, text=True, env={"DIGUP_MODELS": str(models), "PATH": "/usr/bin:/bin"})
+def embed(texts: list[str], cornerdesk: Path, models: Path) -> np.ndarray:
+    p = subprocess.Popen([str(cornerdesk), "worker", "--text-only"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=subprocess.DEVNULL, text=True, env={"CORNERDESK_MODELS": str(models), "PATH": "/usr/bin:/bin"})
     assert json.loads(p.stdout.readline()).get("ready")
     out = []
     for n, text in enumerate(texts):
@@ -209,7 +209,7 @@ def main():
     parser.add_argument("--index", type=Path, required=True)
     parser.add_argument("--layout", type=Path, required=True)
     parser.add_argument("--corpus", type=Path, required=True)
-    parser.add_argument("--digup", type=Path, required=True)
+    parser.add_argument("--cornerdesk", type=Path, required=True)
     parser.add_argument("--models", type=Path, required=True)
     args = parser.parse_args()
 
@@ -244,7 +244,7 @@ def main():
         print(f"label {text!r} ({kinds}) at {labels[-1]['x']}, {labels[-1]['y']}")
 
     searches = []
-    for text, q in zip(SEARCHES, embed(SEARCHES, args.digup, args.models)):
+    for text, q in zip(SEARCHES, embed(SEARCHES, args.cornerdesk, args.models)):
         cos = V @ q
         mean_by = {m: cos[[i for i, s in enumerate(segs) if s["modality"] == m]].mean() for m in mods}
         z = np.array([cos[i] - mean_by[s["modality"]] for i, s in enumerate(segs)]) / (cos.std() + 1e-9)

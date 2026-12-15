@@ -30,9 +30,9 @@ When it helps, say what kind of file it is: "in a video", "screenshot", "pdf", "
 
 ## Any language
 
-The model knows {{ site.model.languages }} languages, and a search in one finds files in another: an English search can find a note written in Bengali or Arabic, and the other way around. DigUp's tests cover English, Bengali and Arabic, the languages of the files it was tested on, and the model isn't equally strong in every language.
+The model knows {{ site.model.languages }} languages, and a search in one finds files in another: an English search can find a note written in Bengali or Arabic, and the other way around. CornerDesk's tests cover English, Bengali and Arabic, the languages of the files it was tested on, and the model isn't equally strong in every language.
 
-<figure><img src="/assets/img/shots/mac-any-language.jpg" alt="Three DigUp search panels on a Mac with the same search in English, Bengali and Arabic, each finding the photo of a dog on a beach" width="1600" height="826" loading="lazy"><figcaption>The same search in English, Bengali and Arabic finds the same photo.</figcaption></figure>
+<figure><img src="/assets/img/shots/mac-any-language.jpg" alt="Three CornerDesk search panels on a Mac with the same search in English, Bengali and Arabic, each finding the photo of a dog on a beach" width="1600" height="826" loading="lazy"><figcaption>The same search in English, Bengali and Arabic finds the same photo.</figcaption></figure>
 
 Exact-word matching has two limits. Languages written without spaces between words, like Chinese, Japanese and Thai, aren't split into words yet, so exact-word matching misses most words in them. And the text inside screenshots is read only on a Mac, by Apple's text recognition, which knows about 25 languages. Meaning search works in all of them either way.
 
@@ -43,7 +43,7 @@ Start with `code:` to search your code folders, and only them: "code: retry a fa
 ## When a search misses
 
 - Try fewer, plainer words, or describe it differently: what's in it, rather than what it's for.
-- Check that the file is in a folder DigUp reads, and of a kind it reads: Settings → Folders shows what wasn't read and why.
+- Check that the file is in a folder CornerDesk reads, and of a kind it reads: Settings → Folders shows what wasn't read and why.
 - During the first pass, the file may not be read yet; the newest files go first.
 
-If a file DigUp has read still doesn't come up for a fair description, that's worth a report: the kind of file, and the words you typed. It helps make search better. See [Report a bug](/docs/report-a-bug/).
+If a file CornerDesk has read still doesn't come up for a fair description, that's worth a report: the kind of file, and the words you typed. It helps make search better. See [Report a bug](/docs/report-a-bug/).

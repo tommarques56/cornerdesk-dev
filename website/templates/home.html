@@ -2,7 +2,7 @@
 {% block body_class %}home{% endblock %}
 {% block head %}
 <script type="application/ld+json">{{ {
-  "@context": "https://schema.org", "@type": "SoftwareApplication", "name": "DigUp",
+  "@context": "https://schema.org", "@type": "SoftwareApplication", "name": "CornerDesk",
   "description": site.description, "url": absolute(), "downloadUrl": absolute('download/'),
   "operatingSystem": "macOS 14 or later (Apple Silicon), Windows 10 or 11 (64-bit), Linux (x86-64)",
   "applicationCategory": "UtilitiesApplication", "license": "https://opensource.org/licenses/MIT",
@@ -90,7 +90,7 @@
   <a class="announce" href="{{ url('changelog/') }}#{{ newest.tag }}"><span class="announce-dot" aria-hidden="true"></span><span>New: {{ newest.title }}</span>{{ icon('chevron') }}</a>
   {% endif %}
   <h1>Describe it.<br><span class="dig">Dig it up.</span></h1>
-  <p class="hero-lede">Search your computer by what's in your files. DigUp runs {{ site.model.by }}'s {{ site.model.name }} on your own machine, so a few words find the photo, the PDF page, the minute in a recording or the moment in a video.</p>
+  <p class="hero-lede">Search your computer by what's in your files. CornerDesk runs {{ site.model.by }}'s {{ site.model.name }} on your own machine, so a few words find the photo, the PDF page, the minute in a recording or the moment in a video.</p>
   <div class="hero-cta" data-download-row>
     <a class="btn btn-primary btn-lg" data-system="mac" href="{{ latest.mac.url if latest.mac else url('download/') ~ '#mac' }}"
        data-direct="{{ latest.mac.url if latest.mac else '' }}" data-page="{{ url('download/') }}#mac">{{ icon('download') }}<span data-label data-long="Download for Mac" data-short="Mac">Download for Mac</span></a>
@@ -107,7 +107,7 @@
   </p>
 </section>
 
-<section class="stage wrap" aria-label="DigUp's search panel">
+<section class="stage wrap" aria-label="CornerDesk's search panel">
   <div class="desk" data-demo>
     <div class="desk-wall" aria-hidden="true"></div>
     <div class="desk-top" aria-hidden="true">
@@ -171,7 +171,7 @@ export async function <mark>retry</mark>&lt;T&gt;(
   {% for s in scenes %}<template data-caption-for="{{ s.id }}">{{ s.caption }}</template>{% endfor %}
   <p class="stage-foot"><span class="stage-shortcut">{{ keycaps(['⇧', '⌘', 'Space'], ['Ctrl', 'Shift', 'Space']) }} opens it from any app</span></p>
   <figure class="video-inline" data-yt>
-    <p class="video-inline-head">Prefer to watch? DigUp in one minute, with narration.</p>
+    <p class="video-inline-head">Prefer to watch? CornerDesk in one minute, with narration.</p>
     <a class="video-poster" href="{{ site.video.url }}" data-yt-play data-embed="{{ site.video.embed }}" data-title="{{ site.video.title }}" aria-label="Play the product video ({{ site.video.length }})">
       <img src="{{ asset('img/video-poster.jpg') }}" alt="" width="1280" height="720" loading="lazy">
       <span class="video-play">{{ icon('play') }}</span>
@@ -221,7 +221,7 @@ export async function <mark>retry</mark>&lt;T&gt;(
         {% for s in space.searches %}<button type="button" role="tab" class="space-chip" dir="auto" aria-selected="{{ 'true' if loop.first else 'false' }}" data-space-chip="{{ loop.index0 }}">{{ s.q }}</button>{% endfor %}
       </div>
       <ol class="space-results" data-space-results>{% for c in first.cards %}<li><span class="sr-role">{{ c.role }}</span> <span class="sr-name" dir="auto">{{ c.name }}</span> <span class="sr-cos">{{ '%.2f' % c.cos }}</span></li>{% endfor %}</ol>
-      <figcaption>Every point is a real vector: a picture, a PDF page, a passage, a video frame or 30 seconds of sound from the files in the demo, laid out in two dimensions. A search lands among what it finds, and the cards are DigUp's best matches with their cosine similarity. Try the Bengali one, or the rice pudding: a search in one language finds files written in another.</figcaption>
+      <figcaption>Every point is a real vector: a picture, a PDF page, a passage, a video frame or 30 seconds of sound from the files in the demo, laid out in two dimensions. A search lands among what it finds, and the cards are CornerDesk's best matches with their cosine similarity. Try the Bengali one, or the rice pudding: a search in one language finds files written in another.</figcaption>
     </figure>
     <script type="application/json" id="space-data">{{ space | tojson }}</script>
     {% endif %}
@@ -293,7 +293,7 @@ export async function <mark>retry</mark>&lt;T&gt;(
           <span class="mk-row"><span class="mk-time">9:41:13</span><span class="mk-found">{{ icon('find') }}Searchable</span></span>
         </div>
         <h3>Keeps up quietly</h3>
-        <p>After the first pass, DigUp reads only what's new or changed, a moment after it lands. The model runs in a helper that quits when it's done.</p>
+        <p>After the first pass, CornerDesk reads only what's new or changed, a moment after it lands. The model runs in a helper that quits when it's done.</p>
       </article>
     </div>
   </div>
@@ -319,16 +319,16 @@ export async function <mark>retry</mark>&lt;T&gt;(
   <div class="wrap private">
     <div class="private-text">
       <h2>Nothing you index leaves your computer</h2>
-      <p>The model, the index and every search stay on your machine. DigUp goes online for two things only, and neither carries anything about your files. No account, no telemetry.</p>
+      <p>The model, the index and every search stay on your machine. CornerDesk goes online for two things only, and neither carries anything about your files. No account, no telemetry.</p>
       <p><a class="more" href="{{ url('docs/privacy/') }}">Privacy and security, in detail {{ icon('arrow-right') }}</a></p>
     </div>
-    <div class="private-diagram" role="img" aria-label="Your folders, DigUp with EmbeddingGemma 2, and the index all stay on your computer. Two connections leave it: the model download, once, and a daily update check that can be turned off.">
+    <div class="private-diagram" role="img" aria-label="Your folders, CornerDesk with EmbeddingGemma 2, and the index all stay on your computer. Two connections leave it: the model download, once, and a daily update check that can be turned off.">
       <div class="pd-box">
         <p class="pd-label">{{ icon('lock') }}Your computer</p>
         <div class="pd-flow">
           <span class="pd-node">{{ icon('folder') }}Your folders</span>
           <span class="pd-arrow" aria-hidden="true"></span>
-          <span class="pd-node pd-model"><img src="{{ asset('img/icon.svg') }}" alt="" width="22" height="22">DigUp<small>with {{ site.model.name }}</small></span>
+          <span class="pd-node pd-model"><img src="{{ asset('img/icon.svg') }}" alt="" width="22" height="22">CornerDesk<small>with {{ site.model.name }}</small></span>
           <span class="pd-arrow" aria-hidden="true"></span>
           <span class="pd-node">{{ icon('layers') }}One index file</span>
         </div>
@@ -408,7 +408,7 @@ export async function <mark>retry</mark>&lt;T&gt;(
     <button class="video-close" type="button" data-video-close aria-label="Close the video">{{ icon('close') }}</button>
   </div>
 </dialog>
-<script>window.DIGUP_DOWNLOADS = {{ {
+<script>window.CORNERDESK_DOWNLOADS = {{ {
   "mac": {"url": latest.mac.url if latest.mac else "", "label": "Download for Mac"},
   "windows": {"url": latest.windows.url if latest.windows else "", "label": "Download for Windows"},
   "linux": {"url": url('download/') ~ "#linux", "label": "Download for Linux"}

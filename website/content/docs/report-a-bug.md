@@ -1,6 +1,6 @@
 +++
 title = "Report a bug"
-description = "What to include in a bug report, where DigUp's logs are on each system, and how to report a security problem."
+description = "What to include in a bug report, where CornerDesk's logs are on each system, and how to report a security problem."
 section = "Help"
 order = 3
 +++
@@ -10,7 +10,7 @@ Bugs and ideas go to [GitHub Issues]({{ site.issues }}). Search there first: som
 ## What helps
 
 - Your computer: on a Mac its chip and memory; on Windows and Linux its processor and graphics card.
-- The system and DigUp versions. On Linux also the desktop (GNOME, KDE…) and whether it's Wayland or X11.
+- The system and CornerDesk versions. On Linux also the desktop (GNOME, KDE…) and whether it's Wayland or X11.
 - What you did or searched for, and what you expected instead.
 - The logs, after a look through them (below).
 

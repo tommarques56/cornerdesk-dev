@@ -1,14 +1,14 @@
-//! Starting programs outside DigUp: a result's app, the file manager, a code editor. From the Linux AppImage they must
+//! Starting programs outside CornerDesk: a result's app, the file manager, a code editor. From the Linux AppImage they must
 //! not inherit the launcher's environment: AppRun puts the bundled libraries first on LD_LIBRARY_PATH and its hooks
-//! set the bundled GTK and GStreamer up, which is right for DigUp and wrong for anything else. A viewer linking a
+//! set the bundled GTK and GStreamer up, which is right for CornerDesk and wrong for anything else. A viewer linking a
 //! newer glib than the bundled one dies on that library path (Evince on Arch), and GTK_THEME would force Adwaita on
-//! every app opened from here. DigUp's own helpers keep the environment (helper.rs).
+//! every app opened from here. CornerDesk's own helpers keep the environment (helper.rs).
 
 use std::ffi::OsStr;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-/// A command for a program outside DigUp. From the AppImage (`APPDIR` set), the entries AppRun and its hooks put
+/// A command for a program outside CornerDesk. From the AppImage (`APPDIR` set), the entries AppRun and its hooks put
 /// under the AppImage come off every list it changed, a list left empty goes, and its two plain settings go.
 pub fn outside(program: impl AsRef<OsStr>) -> Command {
     let command = Command::new(program);
@@ -125,12 +125,12 @@ mod tests {
 
     #[test]
     fn the_appimages_entries_come_off_a_list() {
-        let appdir = "/tmp/.mount_DigUpAb12";
-        assert_eq!(without("/tmp/.mount_DigUpAb12/usr/bin:/usr/local/bin:/usr/bin", appdir), "/usr/local/bin:/usr/bin");
-        assert_eq!(without("/tmp/.mount_DigUpAb12//usr/lib:/tmp/.mount_DigUpAb12/usr/lib/x86_64-linux-gnu", appdir), "");
-        assert_eq!(without("/opt/own/lib:/tmp/.mount_DigUpAb12/usr/lib", appdir), "/opt/own/lib");
+        let appdir = "/tmp/.mount_CornerDeskAb12";
+        assert_eq!(without("/tmp/.mount_CornerDeskAb12/usr/bin:/usr/local/bin:/usr/bin", appdir), "/usr/local/bin:/usr/bin");
+        assert_eq!(without("/tmp/.mount_CornerDeskAb12//usr/lib:/tmp/.mount_CornerDeskAb12/usr/lib/x86_64-linux-gnu", appdir), "");
+        assert_eq!(without("/opt/own/lib:/tmp/.mount_CornerDeskAb12/usr/lib", appdir), "/opt/own/lib");
         // Another mount with the same prefix isn't this one.
-        assert_eq!(without("/tmp/.mount_DigUpAb12x/lib", appdir), "/tmp/.mount_DigUpAb12x/lib");
+        assert_eq!(without("/tmp/.mount_CornerDeskAb12x/lib", appdir), "/tmp/.mount_CornerDeskAb12x/lib");
         assert_eq!(without("", appdir), "");
     }
 }

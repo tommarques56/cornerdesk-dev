@@ -1,6 +1,6 @@
-# CornerDesk — Plan de transformation de DigUp
+# CornerDesk — Plan de transformation de CornerDesk
 
-> Objectif : transformer DigUp en **CornerDesk**, une app qui (1) porte une nouvelle marque, (2) a sa
+> Objectif : transformer CornerDesk en **CornerDesk**, une app qui (1) porte une nouvelle marque, (2) a sa
 > propre charte graphique, (3) connecte les clouds/emails/Notion via **Composio**, et (4) permet de
 > chercher depuis n'importe quel appareil grâce à un compte (**Supabase**, local en dev).
 > Choix actés : **cloud assumé** (les contenus indexés sont synchronisés vers Supabase) — nouvelle
@@ -14,7 +14,7 @@
 ┌────────────────────────── App CornerDesk (Mac / Win / Linux) ──────────────────────────┐
 │  UI (SwiftUI / Tauri)                                                                  │
 │    │                                                                                   │
-│  Moteur local inchangé (ex-DigUpKit) : Crawler → extracteurs → EmbeddingGemma → SQLite │
+│  Moteur local inchangé (ex-CornerKit) : Crawler → extracteurs → EmbeddingGemma → SQLite │
 │    │                                        (vecteurs fp16 + FTS5)                     │
 │  NOUVEAU : CloudSync ── pousse les segments/vecteurs ──►  Auth (compte)                │
 │  NOUVEAU : Connectors (Composio) : Gmail, Notion, Drive… → texte extrait LOCALEMENT    │
@@ -41,72 +41,72 @@ reste la source de vérité de l'appareil.
 
 | Marqueur | Occurrences | Où |
 |---|---|---|
-| `digup` / `DigUp` | ~1 000 | Tout le repo (code, docs, site, scripts) |
-| `dig-up` (nom du paquet .deb) | 10 | scripts Linux, CI, docs |
-| `com.abdurrahim.DigUp` (bundle ID) | 20 | Info.plist, entitlements, Tauri, prefs macOS, autostart |
+| `cornerdesk` / `CornerDesk` | ~1 000 | Tout le repo (code, docs, site, scripts) |
+| `cornerdesk` (nom du paquet .deb) | 10 | scripts Linux, CI, docs |
+| `com.cornerdesk.app` (bundle ID) | 20 | Info.plist, entitlements, Tauri, prefs macOS, autostart |
 | `ARahim3` (référents GitHub/URL) | 48 | README, site, liens de release |
 
 Fichiers les plus touchés : `shell/src-tauri/src/main.rs` (67), `README.md` (49),
-`Sources/digup/main.swift` (31), `website/site.toml` (30), `shell/src-tauri/src/updates.rs` (25),
+`Sources/cornerdesk/main.swift` (31), `website/site.toml` (30), `shell/src-tauri/src/updates.rs` (25),
 `hotkey.rs` (23), `Engine.swift` (16), `Onboarding.swift` (15)…
 
 ### 1.2 Décisions de nommage à figer avant de coder
 
 | Élément | Actuel | Proposed |
 |---|---|---|
-| Nom produit / affiché | DigUp | **CornerDesk** |
-| Bundle ID macOS | `com.abdurrahim.DigUp` | `<ton-domaine>.CornerDesk` (à définir : ex. `dev.cornerdesk.app`) |
-| Binaire CLI + helpers | `digup` | `cornerdesk` |
-| Cibles Swift | `DigUpKit`, `DigUpApp`, `digup`, `LlamaRuntime` | `CornerKit`, `CornerDeskApp`, `cornerdesk` (LlamaRuntime inchangé) |
-| Paquet Debian / AppImage | `dig-up`, `DigUp_x.y.z` | `cornerdesk`, `CornerDesk_x.y.z` |
-| Installeur Windows | `DigUp_x.y.z_x64-setup.exe` | `CornerDesk_x.y.z_x64-setup.exe` |
-| Dossiers de données | `~/Library/Application Support/DigUp`, `~/.local/share/digup`, `%APPDATA%\DigUp` | `…\CornerDesk` (avec **migration** à la première lancement, voir 1.4) |
+| Nom produit / affiché | CornerDesk | **CornerDesk** |
+| Bundle ID macOS | `com.cornerdesk.app` | `<ton-domaine>.CornerDesk` (à définir : ex. `dev.cornerdesk.app`) |
+| Binaire CLI + helpers | `cornerdesk` | `cornerdesk` |
+| Cibles Swift | `CornerKit`, `CornerDeskApp`, `cornerdesk`, `LlamaRuntime` | `CornerKit`, `CornerDeskApp`, `cornerdesk` (LlamaRuntime inchangé) |
+| Paquet Debian / AppImage | `cornerdesk`, `CornerDesk_x.y.z` | `cornerdesk`, `CornerDesk_x.y.z` |
+| Installeur Windows | `CornerDesk_x.y.z_x64-setup.exe` | `CornerDesk_x.y.z_x64-setup.exe` |
+| Dossiers de données | `~/Library/Application Support/CornerDesk`, `~/.local/share/cornerdesk`, `%APPDATA%\CornerDesk` | `…\CornerDesk` (avec **migration** à la première lancement, voir 1.4) |
 | Feeds de mise à jour | `appcast.xml`, `updates/<os>-<arch>.json` | idem, nouveaux canaux (produit distinct) |
-| Site | digup.arahim.dev | `cornerdesk.<domaine>` |
-| Variables d'env | `$DIGUP_MODELS`, `$DIGUP_FFMPEG`, `$DIGUP_FFMPEG` | `$CORNERDESK_MODELS`, `$CORNERDESK_FFMPEG` |
+| Site | cornerdesk.app | `cornerdesk.<domaine>` |
+| Variables d'env | `$CORNERDESK_MODELS`, `$CORNERDESK_FFMPEG`, `$CORNERDESK_FFMPEG` | `$CORNERDESK_MODELS`, `$CORNERDESK_FFMPEG` |
 
-⚠️ Le binaire `digup` est nommé comme ça **volontairement** (Package.swift : le produit Swift
-s'appelle `digup`, pas `DigUp`, pour éviter la collision sur disque insensible à la casse).
+⚠️ Le binaire `cornerdesk` est nommé comme ça **volontairement** (Package.swift : le produit Swift
+s'appelle `cornerdesk`, pas `CornerDesk`, pour éviter la collision sur disque insensible à la casse).
 Garder la règle : produit = `cornerdesk` en minuscules.
 
 ### 1.3 Check-list fichier par fichier
 
 **Swift — moteur**
-- `Package.swift` : produits/cibles `digup`→`cornerdesk`, `DigUpKit`→`CornerKit`, `DigUpApp`→`CornerDeskApp` ; renommer les dossiers `Sources/digup`→`Sources/cornerdesk`, `Sources/DigUpKit`→`Sources/CornerKit`, `Sources/DigUpApp`→`Sources/CornerDeskApp`, `Tests/DigUpKitTests`→`Tests/CornerKitTests`.
-- `Sources/DigUpKit/Model.swift` : préfixe « code: » inchangé ; commentaires « DigUp » → « CornerDesk ».
-- `Sources/DigUpKit/Portable.swift` : `AppPaths.applicationSupport` / `defaultIndex` (chemins des dossiers de données).
-- `Sources/DigUpKit/ModelFiles.swift` : URLs Hugging Face **inchangées** (c'est le modèle Google), mais dossier de cache/chemins par défaut.
-- `Sources/DigUpKit/Worker.swift` : `fromEnvironment()` lit `$DIGUP_*` → `$CORNERDESK_*` (garder l'ancien en repli pendant une version).
-- `Sources/digup/*.swift` : aide `--help`, noms des sous-commandes inchangés, chemins par défaut.
+- `Package.swift` : produits/cibles `cornerdesk`→`cornerdesk`, `CornerKit`→`CornerKit`, `CornerDeskApp`→`CornerDeskApp` ; renommer les dossiers `Sources/cornerdesk`→`Sources/cornerdesk`, `Sources/CornerKit`→`Sources/CornerKit`, `Sources/CornerDeskApp`→`Sources/CornerDeskApp`, `Tests/CornerKitTests`→`Tests/CornerKitTests`.
+- `Sources/CornerKit/Model.swift` : préfixe « code: » inchangé ; commentaires « CornerDesk » → « CornerDesk ».
+- `Sources/CornerKit/Portable.swift` : `AppPaths.applicationSupport` / `defaultIndex` (chemins des dossiers de données).
+- `Sources/CornerKit/ModelFiles.swift` : URLs Hugging Face **inchangées** (c'est le modèle Google), mais dossier de cache/chemins par défaut.
+- `Sources/CornerKit/Worker.swift` : `fromEnvironment()` lit `$CORNERDESK_*` → `$CORNERDESK_*` (garder l'ancien en repli pendant une version).
+- `Sources/cornerdesk/*.swift` : aide `--help`, noms des sous-commandes inchangés, chemins par défaut.
 
 **Swift — app macOS**
 - `Resources/Info.plist` : `CFBundleIdentifier`, `CFBundleName`, `CFBundleDisplayName`.
-- `Resources/DigUp.entitlements` → `CornerDesk.entitlements`.
+- `Resources/CornerDesk.entitlements` → `CornerDesk.entitlements`.
 - `Resources/AppIcon/` + `AppIcon.icns` : nouveaux visuels (voir §2).
-- `AppSettings.swift` : nom du domaine UserDefaults (plist `com.abdurrahim.DigUp` → nouveau).
+- `AppSettings.swift` : nom du domaine UserDefaults (plist `com.cornerdesk.app` → nouveau).
 - `Updates.swift` : URL de l'appcast Sparkle.
-- Onboarding/StatusMenu/SettingsWindow : textes « DigUp ».
+- Onboarding/StatusMenu/SettingsWindow : textes « CornerDesk ».
 
 **Rust — shell Tauri (Windows/Linux)**
 - `shell/src-tauri/tauri.conf.json` (+ 3 variantes OS) : `productName`, `identifier`, `mainBinaryName`.
 - `main.rs` (67 occurrences) : logs, chemins de config, events, noms de helpers.
-- `settings.rs`, `options.rs`, `updates.rs`, `hotkey.rs` (raccourcis GNOME/KDE nommés « DigUp »), `tray_icon.rs`, `launch.rs` (autostart `DigUp.desktop`).
+- `settings.rs`, `options.rs`, `updates.rs`, `hotkey.rs` (raccourcis GNOME/KDE nommés « CornerDesk »), `tray_icon.rs`, `launch.rs` (autostart `CornerDesk.desktop`).
 - `shell/src-tauri/windows/hooks.nsh` : nom du programme dans « Apps » de Windows.
 - `Cargo.toml` : nom du crate et du binaire.
 
 **UI web**
-- `shell/ui/*.html` : titres, `<title>`, textes ; `*.css` : variables de marque (§2) ; `*.js` : chaînes « DigUp », endpoint d'updates.
+- `shell/ui/*.html` : titres, `<title>`, textes ; `*.css` : variables de marque (§2) ; `*.js` : chaînes « CornerDesk », endpoint d'updates.
 
 **Build / release / CI**
 - `build.sh` (nom du .app, Sparkle), `scripts/package-linux.sh` (paquet `cornerdesk`, fichier .desktop, icône), `scripts/package-windows.sh` (NSIS, hooks), `scripts/release.sh`, `scripts/notices.py` (notices licences), `scripts/appcast.py`, `scripts/update-feed.py`, `scripts/dev-run.sh` (dossier `.dev`).
 - `.github/workflows/*.yml` : noms des jobs, artefacts, cask Homebrew (`homebrew.yml`), déploiement site.
-- `appcast.xml`, `updates/*.json` : nouveaux feeds CornerDesk (les anciens restent pour DigUp si le projet original continue).
+- `appcast.xml`, `updates/*.json` : nouveaux feeds CornerDesk (les anciens restent pour CornerDesk si le projet original continue).
 
 **Site + docs**
 - `website/site.toml` (30 occ.), templates, tout `content/docs/*.md` (commandes CLI à jour : `cornerdesk --help`), FAQ, troubleshooting (28 occ.), README.md racine, CONTRIBUTING.md.
 - Domaine + GitHub org/repo : à créer (`cornerdesk/cornerdesk` ?).
 
-### 1.4 Migration des données (si des utilisateurs DigUp existent)
+### 1.4 Migration des données (si des utilisateurs CornerDesk existent)
 
 Au premier lancement de CornerDesk, détecter l'ancien dossier (`AppPaths`), proposer de **copier**
 l'index SQLite et le modèle (865 Mo) vers le nouveau dossier, puis renommer l'ancien en `.old`.
@@ -116,10 +116,10 @@ même SHA-256).
 ### 1.5 Méthode recommandée
 
 Script PowerShell en 3 passes, avec revue manuelle ensuite :
-1. Chaînes visibles (« DigUp » → « CornerDesk », « digup » → « cornerdesk », « dig-up » → « cornerdesk », bundle ID, dossiers).
+1. Chaînes visibles (« CornerDesk » → « CornerDesk », « cornerdesk » → « cornerdesk », « cornerdesk » → « cornerdesk », bundle ID, dossiers).
 2. Renommage des cibles/fichiers/dossiers (`git mv`).
 3. `swift build` + `cargo check` + tests ; corriger ce que le compilateur trouve (les cibles Swift sont typées, donc le compilateur liste tout).
-Vérifier en plus : aucune occurrence de `digup` ne subsiste hors Vendor/Vendor-checksums, LICENSE, NOTICE tierces, et URLs du modèle Google.
+Vérifier en plus : aucune occurrence de `cornerdesk` ne subsiste hors Vendor/Vendor-checksums, LICENSE, NOTICE tierces, et URLs du modèle Google.
 
 **Estimation : 2–4 jours** (majoritairement mécanique ; le site/docs et les flux de release demandent le plus d'attention manuelle).
 
@@ -131,7 +131,7 @@ Vérifier en plus : aucune occurrence de `digup` ne subsiste hors Vendor/Vendor-
 
 | Endroit | Contenu |
 |---|---|
-| `Sources/DigUpApp/Components.swift` (l. 9–13) | Palette `Brand` : amber `#F2A22A`, ember `#D97B1A`, moss `#356652`, leaf `#4F8058`, sprout `#A2C78E` (+ dégradés) |
+| `Sources/CornerDeskApp/Components.swift` (l. 9–13) | Palette `Brand` : amber `#F2A22A`, ember `#D97B1A`, moss `#356652`, leaf `#4F8058`, sprout `#A2C78E` (+ dégradés) |
 | `shell/ui/panel.css`, `window.css`, `setup.css` (début de chaque fichier) | Mêmes couleurs en variables CSS `--amber --ember --moss --leaf --sprout` (mode clair + sombre) |
 | `Resources/AppIcon/` | `appicon.svg`, `menubar.svg`, `tray*.svg/png` (logo « D » en tuiles ambre/mousse), `AppIcon.icon/icon.json` (icône macOS 26) |
 | `shell/src-tauri/icons/` | `icon.ico`, `icon.icns`, `icon.png`, variantes (générées depuis la source) |
@@ -300,7 +300,7 @@ Total : **~2,5 à 3,5 mois** à raisonner en solo, plus vite en équipe (phases 
 3. **Le modèle doit rester identique** — le fingerprint (`IndexOptions.fingerprint` + `WorkerInfo`) doit inclure l'id de la collection côté serveur ; sinon mélanges de vecteurs incompatibles (déjà le cas local, à reproduire).
 4. **Composio = dépendance payante** — modéliser `ConnectorKit` derrière un protocole pour pouvoir changer de fournisseur.
 5. **Renommage** — les noms de dossiers de données et de tray diffèrent par OS ; la migration 1.4 doit être testée sur les 3 OS avant la release.
-6. **Ne pas casser l'essentiel** — la valeur de DigUp est le moteur local ; garder le mode 100 % local sans compte comme premier plan (le compte n'ajoute que la synchro).
+6. **Ne pas casser l'essentiel** — la valeur de CornerDesk est le moteur local ; garder le mode 100 % local sans compte comme premier plan (le compte n'ajoute que la synchro).
 
 ---
 

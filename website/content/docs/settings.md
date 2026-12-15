@@ -1,28 +1,28 @@
 +++
 title = "Settings"
-description = "Every setting in DigUp, tab by tab, on the Mac and on Windows and Linux."
+description = "Every setting in CornerDesk, tab by tab, on the Mac and on Windows and Linux."
 section = "Reference"
 order = 1
 +++
 
-Open Settings from the menu bar or tray menu, or with <kbd>⌘</kbd><kbd>,</kbd> in a DigUp window on a Mac. The Mac's Settings has four tabs: General, Folders, Code and Storage. On Windows and Linux there are three, with code search on the Folders tab.
+Open Settings from the menu bar or tray menu, or with <kbd>⌘</kbd><kbd>,</kbd> in a CornerDesk window on a Mac. The Mac's Settings has four tabs: General, Folders, Code and Storage. On Windows and Linux there are three, with code search on the Folders tab.
 
 ## General
 
 Search shortcut
-: The keys that open the search panel from any app. Click to record others; DigUp refuses keys the system already uses, and says why. On GNOME and KDE under Wayland, the shortcut is set in the desktop's keyboard settings instead.
+: The keys that open the search panel from any app. Click to record others; CornerDesk refuses keys the system already uses, and says why. On GNOME and KDE under Wayland, the shortcut is set in the desktop's keyboard settings instead.
 
-Open DigUp when you log in
-: Keeps DigUp in the menu bar or tray from the start, so the shortcut always works.
+Open CornerDesk when you log in
+: Keeps CornerDesk in the menu bar or tray from the start, so the shortcut always works.
 
 Check for updates automatically
-: Once a day DigUp asks GitHub for its newest version; nothing about your files is sent. Check Now checks right away. See [Updates and versions](/docs/updates/).
+: Once a day CornerDesk asks GitHub for its newest version; nothing about your files is sent. Check Now checks right away. See [Updates and versions](/docs/updates/).
 
-Clicking DigUp's tray icon (Windows and Linux)
+Clicking CornerDesk's tray icon (Windows and Linux)
 : Opens the window, or shows the search panel. A right-click opens the menu either way.
 
 Center the search panel (Linux, on desktops that place windows themselves)
-: On these desktops the panel opens where the desktop puts new windows. Centered, it opens where it does on a Mac, but DigUp then keeps a transparent window over the whole screen, which costs about 50 MB more memory on a 1080p screen, so it's a choice.
+: On these desktops the panel opens where the desktop puts new windows. Centered, it opens where it does on a Mac, but CornerDesk then keeps a transparent window over the whole screen, which costs about 50 MB more memory on a 1080p screen, so it's a choice.
 
 Run the model on the processor (Windows and Linux)
 : For a computer whose graphics card gives empty or wrong results. Slower, and the same results as on a Mac.
@@ -72,7 +72,7 @@ Index
 : Its size on disk (and the code index's), and where it is.
 
 Privacy
-: What DigUp reads and when it goes online.
+: What CornerDesk reads and when it goes online.
 
 Licenses (Windows and Linux)
 : The notices of the open-source parts the app carries.

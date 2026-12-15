@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds DigUp for Linux as a .deb and an AppImage: the Tauri shell (shell/), with DigUp's helper, llama.cpp, PDFium and
+# Builds CornerDesk for Linux as a .deb and an AppImage: the Tauri shell (shell/), with CornerDesk's helper, llama.cpp, PDFium and
 # ffmpeg inside. Run it on the CPU architecture the packages are for, after scripts/fetch-vendor.sh and
 # scripts/build-llama.sh. Needs Swift, Rust, Tauri's CLI (`cargo install tauri-cli --version "^2"`, else Node runs it from
 # npm), patchelf, GStreamer's plugins for the AppImage (gstreamer1.0-plugins-base, -plugins-good, -gl and -alsa), and
@@ -17,14 +17,14 @@ for library in _CFURLSessionInterface curl CoreFoundation _FoundationICU Foundat
     swift_StringProcessing swift_RegexParser swiftDispatch dispatch BlocksRuntime swiftCore; do
   late+=(-Xlinker "-l$library")
 done
-swift build -c release --product digup --static-swift-stdlib --scratch-path .build/static "${late[@]}"
+swift build -c release --product cornerdesk --static-swift-stdlib --scratch-path .build/static "${late[@]}"
 
 # What the packages carry beside the shell (shell/src-tauri/helper): the helper finds llama.cpp's backends and ffmpeg
 # in its own folder, and each library finds the others there ($ORIGIN, not the build's folders).
 helper=shell/src-tauri/helper
 rm -rf "$helper"
 mkdir -p "$helper"
-cp .build/static/release/digup Vendor/pdfium/lib/libpdfium.so Vendor/ffmpeg/bin/ffmpeg Vendor/ffmpeg/bin/ffprobe "$helper/"
+cp .build/static/release/cornerdesk Vendor/pdfium/lib/libpdfium.so Vendor/ffmpeg/bin/ffmpeg Vendor/ffmpeg/bin/ffprobe "$helper/"
 for file in Vendor/llama/lib/*.so*; do
   name=${file##*/}
   if [[ -L $file && $name =~ \.so\.[0-9]+$ ]]; then
@@ -33,7 +33,7 @@ for file in Vendor/llama/lib/*.so*; do
     cp "$file" "$helper/"      # llama.cpp's backends (libggml-cpu-*.so), loaded by path
   fi
 done
-for file in "$helper"/digup "$helper"/*.so*; do
+for file in "$helper"/cornerdesk "$helper"/*.so*; do
   patchelf --set-rpath '$ORIGIN' "$file"
 done
 
@@ -80,14 +80,14 @@ resources='{"helper/":"helper/","THIRD-PARTY-NOTICES.txt":"THIRD-PARTY-NOTICES.t
   "{\"bundle\":{\"resources\":$resources$signing,\"linux\":{\"appimage\":{\"files\":{$docs}}}}}")
 rm -rf "$gstreamer"
 
-# Packed again with xz (Tauri's gzip makes it 51 MB, xz 32). Its name stays "dig-up" (Tauri's spelling of the product's
-# name): Debian and Ubuntu already have a "digup" (a digest updating tool), which would replace DigUp at the next update.
+# Packed again with xz (Tauri's gzip makes it 51 MB, xz 32). Its name stays "cornerdesk" (Tauri's spelling of the product's
+# name): Debian and Ubuntu already have a "cornerdesk" (a digest updating tool), which would replace CornerDesk at the next update.
 deb=$(ls shell/src-tauri/target/release/bundle/deb/*.deb)
 repack=$(mktemp -d)
 chmod 755 "$repack"   # the package's root: mktemp's 700 would ship as /'s mode
 dpkg-deb -R "$deb" "$repack"
-mkdir -p "$repack/usr/share/doc/dig-up"
-cp shell/src-tauri/THIRD-PARTY-NOTICES.txt "$repack/usr/share/doc/dig-up/copyright"   # where Debian looks for it
+mkdir -p "$repack/usr/share/doc/cornerdesk"
+cp shell/src-tauri/THIRD-PARTY-NOTICES.txt "$repack/usr/share/doc/cornerdesk/copyright"   # where Debian looks for it
 # A beta's version as Debian sorts it before the release: 0.7.0~beta.1 (Debian reads 0.7.0-beta.1 as 0.7.0's revision
 # beta.1, newer than 0.7.0 itself).
 sed -i -E 's/^(Version: [0-9]+\.[0-9]+\.[0-9]+)-/\1~/' "$repack/DEBIAN/control"

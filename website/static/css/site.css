@@ -1,4 +1,4 @@
-/* DigUp's website.
+/* CornerDesk's website.
 
    Layout: a centered product story in calm bands (hero → the panel on a desktop → one space → the spots → keys →
    private → platforms → questions → the deep closing band and footer); docs in three columns (sections, page, on
@@ -564,7 +564,7 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 
 /* keys */
 .keys { list-style: none; padding: 0; margin: 0 auto; max-width: 1000px; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 14px; }
-.keys li:first-child { grid-column: span 2; }   /* the shortcut that opens DigUp: three keys, and Ctrl Shift Space is wide */
+.keys li:first-child { grid-column: span 2; }   /* the shortcut that opens CornerDesk: three keys, and Ctrl Shift Space is wide */
 .keys li { display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center; padding: 22px 12px; border-radius: var(--r-lg); background: var(--bg-raise); border: 1px solid var(--line); }
 .keys li > span:last-child { color: var(--ink-2); font-size: 0.97rem; line-height: 1.4; }
 .keys .cap { min-width: 46px; height: 46px; padding: 0 10px; display: inline-grid; place-items: center; font: 500 17px/1 var(--system); border-radius: 11px; border-bottom-width: 3px; background: var(--bg); box-shadow: 0 1px 0 var(--line); }
@@ -875,7 +875,7 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .faq-group .qa + .qa { margin-top: 10px; }
 .faq-group .qa { scroll-margin-top: 96px; }
 
-/* ---------------------------------------------------------------- the site search: DigUp's own panel */
+/* ---------------------------------------------------------------- the site search: CornerDesk's own panel */
 
 .finder {
   width: min(880px, calc(100vw - 32px)); max-height: min(620px, calc(100vh - 80px)); margin: 10vh auto auto; padding: 0;

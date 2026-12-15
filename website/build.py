@@ -7,7 +7,7 @@
 #   "jinja2==3.1.6",
 # ]
 # ///
-"""DigUp's website: website/ → website/dist/.
+"""CornerDesk's website: website/ → website/dist/.
 
     uv run website/build.py              build the site
     uv run website/build.py --serve      build, serve it on http://127.0.0.1:8000 and rebuild on every change
@@ -81,7 +81,7 @@ def github_token() -> str | None:
 
 def github_get(path: str, token: str | None):
     request = urllib.request.Request(f"https://api.github.com{path}", headers={
-        "Accept": "application/vnd.github+json", "User-Agent": "digup-website-build",
+        "Accept": "application/vnd.github+json", "User-Agent": "cornerdesk-website-build",
         **({"Authorization": f"Bearer {token}"} if token else {}),
     })
     with urllib.request.urlopen(request, timeout=30) as response:
@@ -369,7 +369,7 @@ def changelog(releases: list[dict], repo: str, md: MarkdownIt) -> list[dict]:
                 if pattern.search(asset["name"]) and PLATFORM_OF[kind] not in platforms:
                     platforms.append(PLATFORM_OF[kind])
         when = parse_date(release.get("published_at"))
-        title = (release.get("name") or release["tag_name"]).removeprefix("DigUp ").strip()
+        title = (release.get("name") or release["tag_name"]).removeprefix("CornerDesk ").strip()
         bullets = [plain(item) for item in re.findall(r"<li>(.*?)</li>", rendered, re.S)]
         entries.append({
             "tag": release["tag_name"], "version": release["tag_name"].lstrip("v"), "title": title,
@@ -394,7 +394,7 @@ def advisories_html(advisories: list[dict] | None, repo: str) -> str:
         for vulnerability in advisory.get("vulnerabilities") or []:
             name = ((vulnerability.get("package") or {}).get("name") or "").strip()
             patched = (vulnerability.get("patched_versions") or "").strip()
-            system = re.sub(r"^DigUp \((.+)\)$", r"\1", name)
+            system = re.sub(r"^CornerDesk \((.+)\)$", r"\1", name)
             if patched:
                 fixes.append(html.escape(patched) + (f" for {html.escape(system)}" if system else ""))
         parts = [f'<a href="{html.escape(advisory["html_url"])}">{html.escape(advisory["ghsa_id"])}</a>']
@@ -487,16 +487,16 @@ def build(offline: bool = False) -> dict:
     write("index.html", "home.html", page={"title": site["name"], "description": site["description"], "url": ""})
     write("download/index.html", "download.html", page={
         "title": "Download", "url": "download/",
-        "description": "DigUp for Mac (Apple Silicon, macOS 14 or later), Windows 10 and 11, and Linux. "
+        "description": "CornerDesk for Mac (Apple Silicon, macOS 14 or later), Windows 10 and 11, and Linux. "
                        "Free and open source; everything runs on your computer."})
     write("changelog/index.html", "changelog.html", page={
         "title": "Changelog", "url": "changelog/",
-        "description": "Every DigUp release for Mac, Windows and Linux, and what changed in it."})
+        "description": "Every CornerDesk release for Mac, Windows and Linux, and what changed in it."})
     write("donate/index.html", "donate.html", page={
         "title": "Donate", "url": "donate/",
-        "description": "DigUp is free and open source. If it's useful to you, you can support it with a donation."})
+        "description": "CornerDesk is free and open source. If it's useful to you, you can support it with a donation."})
     write("404.html", "404.html", page={"title": "Page not found", "url": "404.html",
-                                         "description": "That page isn't on DigUp's site."})
+                                         "description": "That page isn't on CornerDesk's site."})
     for page in docs:
         write(page["url"] + "index.html", "docs.html", page=page)
 
@@ -523,7 +523,7 @@ def feed(entries: list[dict], site: dict, absolute) -> None:
     (DIST / "changelog").mkdir(exist_ok=True)
     (DIST / "changelog" / "feed.xml").write_text(f"""<?xml version="1.0" encoding="utf-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom">
-  <title>DigUp releases</title>
+  <title>CornerDesk releases</title>
   <link href="{absolute('changelog/')}"/>
   <link rel="self" href="{absolute('changelog/feed.xml')}"/>
   <id>{absolute('changelog/')}</id>
@@ -544,7 +544,7 @@ def search_index(docs, problems, questions, entries, site) -> None:
                             "u": page["url"] + (f"#{section['id']}" if section["id"] else ""),
                             "s": page["section"], "x": section["text"][:1400]})
     records.append({"k": "Docs", "t": "Donate", "h": "", "u": "donate/", "s": "Project",
-                    "x": "DigUp is free and open source. If it's useful to you, you can support it with a donation: "
+                    "x": "CornerDesk is free and open source. If it's useful to you, you can support it with a donation: "
                          + site["support_terms"] + " Other ways to help: star it on GitHub, report a bug, contribute."})
     for problem in problems:
         records.append({"k": "Help", "t": problem["title"], "h": "", "u": f"docs/troubleshooting/#{problem['id']}",
@@ -631,7 +631,7 @@ def serve(port: int, site: dict) -> None:
             pass
 
         def send_head(self):
-            # Serve /<base_path>… from dist, so a base path of "/DigUp/" works locally too.
+            # Serve /<base_path>… from dist, so a base path of "/CornerDesk/" works locally too.
             prefix = site["base_path"].rstrip("/")
             if prefix and self.path.startswith(prefix):
                 self.path = self.path[len(prefix):] or "/"
@@ -656,7 +656,7 @@ def serve(port: int, site: dict) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Build DigUp's website.")
+    parser = argparse.ArgumentParser(description="Build CornerDesk's website.")
     parser.add_argument("--serve", action="store_true", help="serve dist/ and rebuild on changes")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--check", action="store_true", help="fail on broken links and unfilled facts")

@@ -1,11 +1,11 @@
 +++
 title = "Choosing folders"
-description = "Which folders DigUp reads, what it leaves out inside them, and how to see and change what isn't read."
+description = "Which folders CornerDesk reads, what it leaves out inside them, and how to see and change what isn't read."
 section = "Your files"
 order = 1
 +++
 
-DigUp reads only the folders you choose. You choose them during setup and change them any time in Settings → Folders.
+CornerDesk reads only the folders you choose. You choose them during setup and change them any time in Settings → Folders.
 
 ## Adding folders
 
@@ -15,7 +15,7 @@ A folder you choose is read whole, whatever it holds. Even if it's a git reposit
 
 ## What's left out inside a folder
 
-Inside the folders you choose, DigUp skips what's rarely yours to search:
+Inside the folders you choose, CornerDesk skips what's rarely yours to search:
 
 - hidden folders, like `.ssh` and `.git`, and app bundles and packages
 - developer folders: `node_modules`, `venv`, `site-packages`, `__pycache__`, `DerivedData`, `Pods`, `Carthage`, and folders with a `CACHEDIR.TAG` (pip, cargo and ccache caches)
@@ -32,7 +32,7 @@ Settings → Folders has Skip a Folder… for folders inside the ones you search
 
 ## Seeing what wasn't read
 
-Next to each folder, Settings → Folders says how many files are indexed and how many weren't read. Click "N not read" to see why: inside code projects, only in the cloud, types DigUp doesn't read, folders that look like datasets, or, on a Mac, a Photos library.
+Next to each folder, Settings → Folders says how many files are indexed and how many weren't read. Click "N not read" to see why: inside code projects, only in the cloud, types CornerDesk doesn't read, folders that look like datasets, or, on a Mac, a Photos library.
 
 ## Cloud folders
 
@@ -40,8 +40,8 @@ iCloud Drive, OneDrive and Google Drive folders are read like any other folder, 
 
 ## External and network drives
 
-An external drive can be chosen like any folder. When it's not connected, DigUp keeps what it knows about it and catches up when it's back. Network drives can be chosen too, but they've had little testing.
+An external drive can be chosen like any folder. When it's not connected, CornerDesk keeps what it knows about it and catches up when it's back. Network drives can be chosen too, but they've had little testing.
 
 ## The Photos library
 
-On a Mac, the Photos library is a package DigUp doesn't open, so the pictures inside it aren't read. Photos exported to a folder are read like any other pictures.
+On a Mac, the Photos library is a package CornerDesk doesn't open, so the pictures inside it aren't read. Photos exported to a folder are read like any other pictures.

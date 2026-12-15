@@ -1,6 +1,6 @@
 +++
 title = "How it works"
-description = "How DigUp turns your files into one searchable space with EmbeddingGemma 2, ranks results, runs the model, and keeps its index valid."
+description = "How CornerDesk turns your files into one searchable space with EmbeddingGemma 2, ranks results, runs the model, and keeps its index valid."
 section = "Under the hood"
 order = 1
 +++
@@ -9,9 +9,9 @@ order = 1
 
 [{{ site.model.name }}]({{ site.model.url }}) is the embedding model {{ site.model.by }} released in {{ site.model.released }}. It takes text, pictures, sound or video, and turns each into a list of {{ site.model.dims }} numbers, a point in one shared space where things that mean the same land close together, whatever kind of input they came from. A photo of a dog on a beach lands next to the words "a dog on the beach", in any of the model's {{ site.model.languages }} languages. It's open under {{ site.model.license }}, and at {{ site.model.params }} parameters it's small enough to run on a laptop.
 
-DigUp runs [ggml-org's 8-bit build]({{ site.model.gguf_url }}) of it through [llama.cpp](https://github.com/ggml-org/llama.cpp). The build comes as two files: the text part ({{ site.model.text_part }}) and the image and audio encoders ({{ site.model.encoders }}). That's the one download DigUp makes.
+CornerDesk runs [ggml-org's 8-bit build]({{ site.model.gguf_url }}) of it through [llama.cpp](https://github.com/ggml-org/llama.cpp). The build comes as two files: the text part ({{ site.model.text_part }}) and the image and audio encoders ({{ site.model.encoders }}). That's the one download CornerDesk makes.
 
-Two facts about the model shape the design. It listens to 30 seconds of sound per input, so long recordings are read as overlapping 30-second windows. And it takes a limited number of video frames at once, so DigUp embeds a video's keyframes as pictures, one per shot, plus its soundtrack as sound.
+Two facts about the model shape the design. It listens to 30 seconds of sound per input, so long recordings are read as overlapping 30-second windows. And it takes a limited number of video frames at once, so CornerDesk embeds a video's keyframes as pictures, one per shot, plus its soundtrack as sound.
 
 ## From files to points
 
@@ -53,7 +53,7 @@ The indexing helper reads the next batch of files while the model embeds the cur
 
 ## Keeping the index valid
 
-The index remembers which model, revision and version of its vectors made them, and never mixes them. Before any update to llama.cpp ships, a test checks that fixed inputs (texts, pictures, a recording) still give the stored reference vectors, at a cosine similarity of 0.999 or more. An update that passes keeps your index; one that didn't would make DigUp read everything again by itself.
+The index remembers which model, revision and version of its vectors made them, and never mixes them. Before any update to llama.cpp ships, a test checks that fixed inputs (texts, pictures, a recording) still give the stored reference vectors, at a cosine similarity of 0.999 or more. An update that passes keeps your index; one that didn't would make CornerDesk read everything again by itself.
 
 ## Numbers
 

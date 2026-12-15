@@ -1,6 +1,6 @@
-# DigUp — Plan complet du projet
+# CornerDesk — Plan complet du projet
 
-> **DigUp** = moteur de recherche local « par le sens » : on décrit ce qu'on cherche en langage naturel
+> **CornerDesk** = moteur de recherche local « par le sens » : on décrit ce qu'on cherche en langage naturel
 > (« un zèbre dans une vidéo », « la clause sur les animaux dans le bail ») et il retrouve les fichiers
 > (images, PDF, documents, audio, vidéo, captures d'écran, code) grâce au modèle **EmbeddingGemma 2**
 > (740 M paramètres, multimodal) exécuté via **llama.cpp** (macOS/Linux/Windows) — ou MLX (worker Python).
@@ -22,7 +22,7 @@ vos mots     ──► le modèle (texte, ~250 Mo, chargé seulement pendant la 
 ```
 
 **Séparation mémoire** : l'app (Mac ou Tauri) reste légère ; l'extraction, l'indexation, la recherche et
-le modèle vivent dans des processus enfants `digup` (`index-service`, `search-service`, `worker`,
+le modèle vivent dans des processus enfants `cornerdesk` (`index-service`, `search-service`, `worker`,
 `download-model`) qui parlent en JSON-lines et se terminent quand ils n'utiles plus
 (`Watchdog`, `ParentWatch`).
 
@@ -34,7 +34,7 @@ mêmes helpers via JSON-lines.
 
 ---
 
-## 2. Sources/DigUpKit — le moteur partagé (sans UI)
+## 2. Sources/CornerKit — le moteur partagé (sans UI)
 
 ### Fichiers racine
 
@@ -81,7 +81,7 @@ mêmes helpers via JSON-lines.
 | **Images+Portable.swift** | Images sans ImageIO : stb_image (decode/resize/write), le reste via ffmpeg | `ImageExtractor.prepare`, `decodeWithFFmpeg` (HEIC/WebP/TIFF/AVIF), `RGBImage` (`load`, `oriented`, `resized`, `write`, `averageHash`) ; OCR → "" |
 | **Docs+Portable.swift** | docx/odt via miniz + XML, rtf strippé | `DocExtractor.richText(of:type:)`, `asHTML(_:)`, `Zip.entry` (CMiniz), `RTF.text(_:)` |
 | **PDF+Portable.swift** | PDF via PDFium (Chromium), non thread-safe → sous lock | `PDFium.withDocument`, `text(of:)`, `render(_:)`, `PDFExtractor.pages(of:…)` |
-| **Media+Portable.swift** | Audio/vidéo via ffmpeg/ffprobe ($DIGUP_FFMPEG, PATH) | `FFmpeg.find/run/output`, `MediaInfo.duration`, `AudioExtractor.windows`, `VideoExtractor.keyframes/frame` |
+| **Media+Portable.swift** | Audio/vidéo via ffmpeg/ffprobe ($CORNERDESK_FFMPEG, PATH) | `FFmpeg.find/run/output`, `MediaInfo.duration`, `AudioExtractor.windows`, `VideoExtractor.keyframes/frame` |
 | **EXIF.swift** | Lecteur EXIF minimal (JPEG/TIFF/WebP/HEIF) | `EXIF.read(_:)` → orientation, dateTimeOriginal, tiled |
 | **FileReader.swift** | Lecture fichier→mémoire par blocs pour les libs C (noms non-ASCII Windows) | `FileReader` (`read`, `opaque`/`from` pour callbacks C) |
 | **Math+Portable.swift** | Vectoriel sans Accelerate : boucles SIMD8 | `Vectors.floats/scores` |
@@ -94,14 +94,14 @@ mêmes helpers via JSON-lines.
 |---|---|---|
 | **LlamaEmbedder.swift** | EmbeddingGemma 2 in-process dans llama.cpp (Metal) : encodeurs image/audio (mtmd) + modèle texte, sortie mean-pooled L2-normalisée ; validé contre mlx-vlm (cosinus ≥ 0,999) | `LlamaEmbedder` (implémente `Embedder`), `vectorVersion`, `modelInfo`, `budgets` [70…1120], `embedMedia`, `load`, `tokenize`, `loadBackends` (Metal/CPU), `LlamaError`, `LlamaLog` |
 | **ImageSizing.swift** | Redimensionnement conforme au process de référence (Pillow/transformers) | `targetSize(height:width:budget:)`, `resizeBicubic(_:…)` (fixpoint 22 bits, port de mtmd) |
-| **LlamaModels.swift** | Localisation des GGUF ($DIGUP_MODELS, Application Support, cache HF) | `text`/`media`, `locate()`, `complete` |
+| **LlamaModels.swift** | Localisation des GGUF ($CORNERDESK_MODELS, Application Support, cache HF) | `text`/`media`, `locate()`, `complete` |
 
 ### C interfaces (Sources/CLlama*, CLlamaShared, CLlamaWindows, CPDFium)
 Maps de modules pour lier llama.cpp (statique avec Metal sur macOS, partagé avec Vulkan/CUDA ailleurs) et PDFium.
 
 ---
 
-## 3. Sources/digup — CLI + helpers processus
+## 3. Sources/cornerdesk — CLI + helpers processus
 
 | Fichier | Rôle | Éléments principaux |
 |---|---|---|
@@ -117,7 +117,7 @@ Maps de modules pour lier llama.cpp (statique avec Metal sur macOS, partagé ave
 
 ---
 
-## 4. Sources/DigUpApp — l'app macOS (barre de menus)
+## 4. Sources/CornerDeskApp — l'app macOS (barre de menus)
 
 | Fichier | Rôle | Éléments principaux |
 |---|---|---|
@@ -143,7 +143,7 @@ Maps de modules pour lier llama.cpp (statique avec Metal sur macOS, partagé ave
 | **ModelDownload.swift** | Téléchargement ~865 Mo : reprise, SHA-256, retries, exclus de Time Machine | `ModelDownload`, `Phase` |
 | **StatusMenu.swift** | Icône menu bar avec remplissage progressif, menu statut/pause | `StatusIcon`, `StatusMenuController`, `MenuStatusView` |
 | **Updates.swift** | Mises à jour Sparkle : appcast quotidien, EdDSA, rappels doux | `Updates` |
-| **Estimates.swift** | Estimation du 1er passage via `digup estimate --json` | `FolderEstimate`, `Estimates` |
+| **Estimates.swift** | Estimation du 1er passage via `cornerdesk estimate --json` | `FolderEstimate`, `Estimates` |
 | **CodeEditors.swift** | Éditeurs où ouvrir le code à la ligne (Zed, VS Code, JetBrains…) | `CodeEditor`, `Method`, `CodeEditor.known` |
 | **CodeFolders.swift** | Dossiers de code suggérés (~/Developer, ~/Projects…) | `CodeFolders.candidates(searched:)` |
 | **IndexSchedule.swift** | « Indexer à certaines heures » piloté par événements (réveil, horloge, fuseau) | `IndexSchedule.waitsUntil` |
@@ -160,7 +160,7 @@ Maps de modules pour lier llama.cpp (statique avec Metal sur macOS, partagé ave
 
 | Fichier | Rôle | Fonctions clés |
 |---|---|---|
-| **main.rs** | Point d'entrée : tray, hotkey, panneau, fenêtre, setup/settings ; pilote les helpers `digup` en JSON-lines | ~50 commandes `#[tauri::command]` (`ask`, `estimate`, `pick_folders`, `open_path`, `open_code`, `set_hotkey`, `index_now`, `check_for_updates`…) ; `main()`, `setup()`, `toggle_panel()`, `make_tray()` |
+| **main.rs** | Point d'entrée : tray, hotkey, panneau, fenêtre, setup/settings ; pilote les helpers `cornerdesk` en JSON-lines | ~50 commandes `#[tauri::command]` (`ask`, `estimate`, `pick_folders`, `open_path`, `open_code`, `set_hotkey`, `index_now`, `check_for_updates`…) ; `main()`, `setup()`, `toggle_panel()`, `make_tray()` |
 | **helper.rs** | Cycle de vie des helpers (search/index/download-model) : spawn, JSON-lines, arrêt propre | `SearchService::ask/stop`, `IndexService::run/sync_code/stop`, `ModelDownload::run` |
 | **settings.rs** | Persistance JSON des réglages (%APPDATA% / ~/.config) | `load()`, `save()` |
 | **options.rs** | Args de lancement (`--roots`, `--hotkey`) | `from_args()`, `index_folder()`, `default_helper()` |
@@ -189,7 +189,7 @@ Config : `tauri.conf.json` + variantes par OS ; `capabilities/default.json` (per
 | **window.html + window.js + window.css** | Fenêtre complète : filtres par type, grille de vignettes, volet d'aperçu « pourquoi ce match », page d'accueil avec exemples |
 | **results.js** | Rendu commun panneau + fenêtre : position (« p. 3 », « 0:06 »), raison du match, vignettes |
 | **settings.html + settings.js + settings.css** | Réglages par onglets : Général, Folders, Code, Storage |
-| **setup.html + setup.js + setup.css** | Onboarding : dossiers avec estimation (`digup estimate`), téléchargement du modèle, progression ; mode `?code` |
+| **setup.html + setup.js + setup.css** | Onboarding : dossiers avec estimation (`cornerdesk estimate`), téléchargement du modèle, progression ; mode `?code` |
 | **shortcut.js** | Enregistrement d'un nouveau raccourci (libère l'actuel pendant l'enregistrement) |
 
 ---
@@ -198,7 +198,7 @@ Config : `tauri.conf.json` + variantes par OS ; `capabilities/default.json` (per
 
 | Fichier | Rôle |
 |---|---|
-| **digup_worker.py** | EmbeddingGemma 2 via MLX (mlx-vlm), un processus par session. Protocole JSON-lines stdin/stdout (op `info`, `text`, `image`, `audio`, `quit`), vecteurs base64 float32, dim 768. `class Embedder` (`text`, `media`, `_media_batch`, `_vectors`), `resolve_model()`, `mlx_vlm_source()`, `main()` |
+| **cornerdesk_worker.py** | EmbeddingGemma 2 via MLX (mlx-vlm), un processus par session. Protocole JSON-lines stdin/stdout (op `info`, `text`, `image`, `audio`, `quit`), vecteurs base64 float32, dim 768. `class Embedder` (`text`, `media`, `_media_batch`, `_vectors`), `resolve_model()`, `mlx_vlm_source()`, `main()` |
 | **pyproject.toml / uv.lock** | Dépendances Python épinglées (uv) |
 
 ---
@@ -229,14 +229,14 @@ Config : `tauri.conf.json` + variantes par OS ; `capabilities/default.json` (per
 
 | Dossier | Contenu |
 |---|---|
-| **Tests/DigUpKitTests/** | Tests unitaires du moteur : Crawler (+progression, gros fichiers), Rules, SearchText, IndexStore, IndexHours, Code, Image, Office, PDF metadata, PortableDocs, Video, LongFiles, MeasuredCosts, FolderSelection + `FakeEmbedder` (embedder factice) + images/vidéos de test |
+| **Tests/CornerKitTests/** | Tests unitaires du moteur : Crawler (+progression, gros fichiers), Rules, SearchText, IndexStore, IndexHours, Code, Image, Office, PDF metadata, PortableDocs, Video, LongFiles, MeasuredCosts, FolderSelection + `FakeEmbedder` (embedder factice) + images/vidéos de test |
 | **Tests/LlamaRuntimeTests/** | `ReferenceVectorTests` : vérifie chaque mise à jour de llama.cpp contre des vecteurs de référence stockés (garantit l'invariance de l'index) ; `ImageSizingTests` ; Reference/ = inputs + vectors.json figés |
-| **evals/** | Queries de mesure du ranking : `code.json`, `multilingual.json`, `synthetic.json` (lancées par `digup eval`) |
+| **evals/** | Queries de mesure du ranking : `code.json`, `multilingual.json`, `synthetic.json` (lancées par `cornerdesk eval`) |
 | **shell/tests/composition.test.cjs** | Test composition IME du shell Tauri |
 
 ---
 
-## 9. website/ — digup.arahim.dev
+## 9. website/ — cornerdesk.app
 
 | Élément | Rôle |
 |---|---|
@@ -254,7 +254,7 @@ Config : `tauri.conf.json` + variantes par OS ; `capabilities/default.json` (per
 | Élément | Rôle |
 |---|---|
 | **Resources/** | Info.plist, icônes (SVG/PNG/icns), entitlements, Acknowledgements |
-| **build.sh** | Construit build.noindex/DigUp.app signé hardened runtime (macOS) |
+| **build.sh** | Construit build.noindex/CornerDesk.app signé hardened runtime (macOS) |
 | **appcast.xml** | Feed de mises à jour Sparkle |
 | **updates/*.json** | Feeds de mise à jour Windows/Linux |
 | **Package.swift** | Manifest Swift : choix par plateforme (llama.cpp statique+Metal sur macOS, partagé+Vulkan/CUDA ailleurs ; CSQLite/CStb/CMiniz/CPDFium pour le portable ; app macOS seulement) |

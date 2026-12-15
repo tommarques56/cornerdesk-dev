@@ -1,5 +1,5 @@
 {
- "base": "~/DigUpTestbed",
+ "base": "~/CornerDeskTestbed",
  "queries": [
   {"q": "পরীক্ষার ফলাফল", "expect": ["synthetic/lang/bn/পরীক্ষার ফলাফল.txt"], "tag": "bn-doc"},
   {"q": "এবার পাসের হার কত", "expect": ["synthetic/lang/bn/পরীক্ষার ফলাফল.txt"], "tag": "bn-doc"},

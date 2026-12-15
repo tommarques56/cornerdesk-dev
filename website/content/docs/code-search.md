@@ -5,9 +5,9 @@ section = "Search"
 order = 4
 +++
 
-{{ site.model.name }} reads code too, so DigUp can search your projects. Code search is off until you choose folders for it, and code has an index of its own: it never shows up in your other searches, and your other files never show up in it.
+{{ site.model.name }} reads code too, so CornerDesk can search your projects. Code search is off until you choose folders for it, and code has an index of its own: it never shows up in your other searches, and your other files never show up in it.
 
-<figure><img src="/assets/img/shots/linux-code.jpg" alt="DigUp's search panel on Ubuntu with the search 'code: retry with backoff': retry.ts selected, its code in the preview with the words retry, backoff and with marked" width="1600" height="738" loading="lazy"><figcaption>Code search on Linux: the function found by what it does.</figcaption></figure>
+<figure><img src="/assets/img/shots/linux-code.jpg" alt="CornerDesk's search panel on Ubuntu with the search 'code: retry with backoff': retry.ts selected, its code in the preview with the words retry, backoff and with marked" width="1600" height="738" loading="lazy"><figcaption>Code search on Linux: the function found by what it does.</figcaption></figure>
 
 ## Turn it on
 
@@ -21,7 +21,7 @@ Start a search with `code:`, or pick the Code filter in the search window. Then:
 - type a name that's in it: "code: refreshAccessToken" goes to the line that defines it, not the places that call it.
 - describe a notebook cell: "code: plot how many examples each class has".
 
-Results open in your editor at the line. Pick the editor under Open code in: {{ site.editors.all }}, and on a Mac also {{ site.editors.mac }}, on Windows also {{ site.editors.windows }}. On a Mac, until you pick one, DigUp uses the first one it finds, preferring one that's running.
+Results open in your editor at the line. Pick the editor under Open code in: {{ site.editors.all }}, and on a Mac also {{ site.editors.mac }}, on Windows also {{ site.editors.windows }}. On a Mac, until you pick one, CornerDesk uses the first one it finds, preferring one that's running.
 
 ## What it reads
 

@@ -1,10 +1,10 @@
-/* DigUp's website. No libraries, no analytics, nothing sent anywhere: the theme switch, the visitor's system, tabs,
+/* CornerDesk's website. No libraries, no analytics, nothing sent anywhere: the theme switch, the visitor's system, tabs,
    copy buttons, the panel on the home page, the "one space" map, filters, and the site search (⌘K), which looks
-   like DigUp's own panel and searches an index the build writes (search.json). */
+   like CornerDesk's own panel and searches an index the build writes (search.json). */
 (function () {
   "use strict";
   var root = document.documentElement;
-  var CFG = window.DIGUP || { base: "/", repo: "ARahim3/DigUp", search: "/search.json" };
+  var CFG = window.CORNERDESK || { base: "/", repo: "cornerdesk/cornerdesk", search: "/search.json" };
   var reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   var os = root.getAttribute("data-os") || "";
   var $ = function (sel, el) { return (el || document).querySelector(sel); };
@@ -26,7 +26,7 @@
         (!root.getAttribute("data-theme") && window.matchMedia("(prefers-color-scheme: dark)").matches);
       var next = dark ? "light" : "dark";
       root.setAttribute("data-theme", next);
-      store("digup-theme", next);
+      store("cornerdesk-theme", next);
     });
   });
 
@@ -47,7 +47,7 @@
       if (mine) row.insertBefore(b, row.firstChild);
     });
   });
-  var downloads = window.DIGUP_DOWNLOADS;
+  var downloads = window.CORNERDESK_DOWNLOADS;
   if (downloads) {
     $$("[data-download-primary]").forEach(function (link) {
       var label = $("[data-download-label]", link);
@@ -70,7 +70,7 @@
   /* ---------------------------------------------------------------- the star count, kept fresh for an hour */
   var stars = $$("[data-stars]");
   if (stars.length && window.fetch) {
-    var key = "digup-stars", cached = null;
+    var key = "cornerdesk-stars", cached = null;
     try { cached = JSON.parse(window.sessionStorage.getItem(key) || "null"); } catch (e) {}
     var show = function (n) {
       var text = n >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, "") + "k" : String(n);
@@ -106,7 +106,7 @@
       buttons[i].tabIndex = on ? 0 : -1;
     });
     if (remember && SYSTEMS.indexOf(name) >= 0) {
-      store("digup-system", name);
+      store("cornerdesk-system", name);
       $$("[data-tabs].ready").forEach(function (other) {
         if (other !== group && $(":scope > .tab[data-tab='" + name + "']", other)) selectTab(other, name, false);
       });
@@ -145,7 +145,7 @@
     group.classList.add("ready");
     var names = tabs.map(function (t) { return t.getAttribute("data-tab"); });
     var hash = window.location.hash.slice(1);
-    var saved = store("digup-system");
+    var saved = store("cornerdesk-system");
     var pick = names.indexOf(hash) >= 0 ? hash : names.indexOf(saved) >= 0 ? saved : names.indexOf(os) >= 0 ? os : names[0];
     selectTab(group, pick, false);
   });

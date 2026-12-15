@@ -1,6 +1,6 @@
-# DigUp's website
+# CornerDesk's website
 
-The site at [digup.arahim.dev](https://digup.arahim.dev): the product pages, the docs, troubleshooting, the FAQ and
+The site at [cornerdesk.app](https://cornerdesk.app): the product pages, the docs, troubleshooting, the FAQ and
 the changelog. Plain HTML, CSS and JavaScript, built from Markdown and a few data files by one Python script.
 
 ```sh
@@ -31,7 +31,7 @@ saved copy of that data (`website/.cache/`).
 | `content/faq.toml` | The questions on the FAQ page; `home = true` also shows one on the home page. |
 | `templates/` | Jinja templates: `base.html` (head, header, footer, the search panel), `home.html`, `docs.html`, `download.html`, `changelog.html`, `404.html`. |
 | `static/` | `css/site.css` (the design, its colors as tokens at the top), `js/site.js` (theme, tabs, the home page's panel and map, the site search), fonts, images, the demo video. |
-| `content/space.json`, `tools/space.py` | The home page's map: the real EmbeddingGemma 2 vectors of the demo's files, each search embedded by DigUp's own query encoder and ranked as DigUp ranks, with its best matches and their cosine similarity. `tools/space.py` makes it (and the card pictures in `static/img/space/`) from DigUp's index of the demo folder and the product video's 2-D layout; its header has the command. Run it again to change the searches. |
+| `content/space.json`, `tools/space.py` | The home page's map: the real EmbeddingGemma 2 vectors of the demo's files, each search embedded by CornerDesk's own query encoder and ranked as CornerDesk ranks, with its best matches and their cosine similarity. `tools/space.py` makes it (and the card pictures in `static/img/space/`) from CornerDesk's index of the demo folder and the product video's 2-D layout; its header has the command. Run it again to change the searches. |
 | `build.py` | The build, the dev server and the checks. |
 
 ## Writing pages
@@ -63,6 +63,6 @@ and favors troubleshooting when the words describe a problem.
 
 ## Publishing
 
-Settings → Pages → Build and deployment → Source: GitHub Actions; then Custom domain `digup.arahim.dev`, with a
-CNAME record `digup` → `arahim3.github.io` at the domain's DNS. To serve it at `https://arahim.dev/DigUp/` instead,
+Settings → Pages → Build and deployment → Source: GitHub Actions; then Custom domain `cornerdesk.app`, with a
+CNAME record `cornerdesk` → `arahim3.github.io` at the domain's DNS. To serve it at `https://arahim.dev/CornerDesk/` instead,
 set `base_url` and `base_path` in `site.toml`.

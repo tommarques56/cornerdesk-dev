@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Writes the update feeds DigUp for Windows and Linux check (plugins.updater.endpoints in shell/src-tauri/tauri.conf.json:
+"""Writes the update feeds CornerDesk for Windows and Linux check (plugins.updater.endpoints in shell/src-tauri/tauri.conf.json:
 updates/<os>-<arch>.json, one file per platform, so a release for one system alone moves only that system's feed): the
 release's version, notes, date, the file to download and its signature.
 
     scripts/update-feed.py <folder> <updates folder> [--notes notes.txt] [--tag v<version>] [--also-latest]
 
 <folder> holds the packages the release publishes with their .sig files, as the packages workflow makes them with the
-signing key (DigUp_<version>_x64-setup.exe and/or DigUp_<version>_amd64.AppImage, each with a .sig): a feed is written
+signing key (CornerDesk_<version>_x64-setup.exe and/or CornerDesk_<version>_amd64.AppImage, each with a .sig): a feed is written
 for each one found. The Windows installer and the AppImage update themselves; a .deb install is told of the update by
 the AppImage's entry and opens the release page. --also-latest writes updates/latest.json too, with every platform
 found: the one feed copies from before 0.7.0-beta.2 read (needed as long as some may still be out there; a release of
 one platform alone can't write it). Downloads point at GitHub Releases ($DOWNLOAD_BASE, by default
-https://github.com/ARahim3/DigUp/releases/download/<tag>/, the tag v<version>). Notes are plain text, shown in the
+https://github.com/cornerdesk/cornerdesk/releases/download/<tag>/, the tag v<version>). Notes are plain text, shown in the
 update's dialog. Publishing the packages and then the feeds (in that order: installed copies read the feeds from the
 repository's main branch) is a separate step.
 """
@@ -25,8 +25,8 @@ from pathlib import Path
 
 # Platform keys the updater looks up: `{os}-{arch}` (a .deb install finds the AppImage's entry, reads only its version).
 PLATFORMS = {
-    "windows-x86_64": re.compile(r"^DigUp_(?P<version>[^_]+)_x64-setup\.exe$"),
-    "linux-x86_64": re.compile(r"^DigUp_(?P<version>[^_]+)_amd64\.AppImage$"),
+    "windows-x86_64": re.compile(r"^CornerDesk_(?P<version>[^_]+)_x64-setup\.exe$"),
+    "linux-x86_64": re.compile(r"^CornerDesk_(?P<version>[^_]+)_amd64\.AppImage$"),
 }
 
 
@@ -60,7 +60,7 @@ def main():
         sys.exit(f"update-feed: the packages are of different versions: {sorted(versions)}")
     version = versions.pop()
     tag = args.tag or f"v{version}"
-    base = os.environ.get("DOWNLOAD_BASE", f"https://github.com/ARahim3/DigUp/releases/download/{tag}/")
+    base = os.environ.get("DOWNLOAD_BASE", f"https://github.com/cornerdesk/cornerdesk/releases/download/{tag}/")
     notes = Path(args.notes).read_text().strip() if args.notes else ""
     date = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
@@ -79,7 +79,7 @@ def main():
     for name, path in written.items():
         keys = list(platforms) if name == "latest" else [name]
         path.write_text(json.dumps(feed(keys), indent=2, ensure_ascii=False) + "\n")
-        print(f"{path}: DigUp {version}, " + ", ".join(f"{key} → {base + platforms[key]['package']}" for key in keys))
+        print(f"{path}: CornerDesk {version}, " + ", ".join(f"{key} → {base + platforms[key]['package']}" for key in keys))
 
 
 if __name__ == "__main__":

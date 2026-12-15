@@ -11,7 +11,7 @@ order = 3
 
 :::: tabs
 ::: tab Mac
-A recording or a video opens at its moment in QuickTime Player or IINA. The first time, macOS asks whether DigUp may control QuickTime Player; DigUp uses that only to start it at the moment. If you said no, turn it on in System Settings → Privacy & Security → Automation → DigUp. Other players open the file from the start.
+A recording or a video opens at its moment in QuickTime Player or IINA. The first time, macOS asks whether CornerDesk may control QuickTime Player; CornerDesk uses that only to start it at the moment. If you said no, turn it on in System Settings → Privacy & Security → Automation → CornerDesk. Other players open the file from the start.
 :::
 ::: tab Windows
 A recording or a video opens at its moment in VLC, mpv or MPC-HC (and MPC-BE), when it's the app Windows opens that file with. Other players open the file from the start.
@@ -25,7 +25,7 @@ A recording or a video opens at its moment in VLC or mpv, when it's your default
 
 :::: tabs
 ::: tab Mac
-A PDF opens in Preview with words from the page that matched in its search box, so Preview lists the matches page by page in its sidebar. Preview doesn't jump to the page by itself; <kbd>Space</kbd> in DigUp shows Quick Look right at the page.
+A PDF opens in Preview with words from the page that matched in its search box, so Preview lists the matches page by page in its sidebar. Preview doesn't jump to the page by itself; <kbd>Space</kbd> in CornerDesk shows Quick Look right at the page.
 :::
 ::: tab Windows
 A PDF opens at the page in Edge, Chrome, Firefox, Brave, Acrobat or SumatraPDF, when it's the app Windows opens PDFs with. Other viewers open it at the first page.
@@ -35,7 +35,7 @@ A PDF opens at the page in Evince (and Papers, Atril or Xreader), Okular, Firefo
 :::
 ::::
 
-<figure><img src="/assets/img/shots/mac-pdf-page.jpg" alt="DigUp's panel on a Mac with the search 'the clause about pets in the lease': page 4 of the lease in the preview, the words pets and clause marked" width="1600" height="818" loading="lazy"><figcaption>Whatever app opens the PDF, the preview shows the page that matched, with your words marked.</figcaption></figure>
+<figure><img src="/assets/img/shots/mac-pdf-page.jpg" alt="CornerDesk's panel on a Mac with the search 'the clause about pets in the lease': page 4 of the lease in the preview, the words pets and clause marked" width="1600" height="818" loading="lazy"><figcaption>Whatever app opens the PDF, the preview shows the page that matched, with your words marked.</figcaption></figure>
 
 ## Code
 

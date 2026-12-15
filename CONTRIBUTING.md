@@ -1,6 +1,6 @@
-# Contributing to DigUp
+# Contributing to CornerDesk
 
-Thanks for your interest in DigUp. It's a small project with one maintainer and a plan for where it's going, so a few
+Thanks for your interest in CornerDesk. It's a small project with one maintainer and a plan for where it's going, so a few
 notes up front save everyone time.
 
 ## Open an issue first
@@ -19,13 +19,13 @@ Once an issue says go:
   README) and include both results.
 - For speed or memory changes, measure before and after on the same computer.
 
-DigUp keeps everything on your computer, so changes that send data elsewhere, like telemetry or cloud services, aren't a
+CornerDesk keeps everything on your computer, so changes that send data elsewhere, like telemetry or cloud services, aren't a
 fit.
 
 ## Where things are
 
-The search engine in `Sources/DigUpKit` is the same Swift code on every system; what differs by system lives in its
-`Platform/Apple` and `Platform/Portable` folders. The Mac app is `Sources/DigUpApp` (SwiftUI). The Windows and Linux
+The search engine in `Sources/CornerKit` is the same Swift code on every system; what differs by system lives in its
+`Platform/Apple` and `Platform/Portable` folders. The Mac app is `Sources/CornerDeskApp` (SwiftUI). The Windows and Linux
 app is `shell/` (Tauri: Rust, with plain HTML and JavaScript for its windows), which runs the engine as a helper
 program. `scripts/` builds llama.cpp, ffmpeg and the packages, and `.github/workflows/packages.yml` shows every step of
 the Windows and Linux builds. "Build from source" in the README gets you started.
@@ -40,7 +40,7 @@ created before verification was added.
 
 ## What to expect
 
-DigUp is maintained alongside a day job and other projects, and most of the time it gets goes into the plan for where
+CornerDesk is maintained alongside a day job and other projects, and most of the time it gets goes into the plan for where
 it's headed, so replies can take a few days, sometimes longer. A quiet week means busy, not ignored, and every issue
 gets an answer, even if it's "not now".
 
@@ -51,12 +51,12 @@ notes.
 ## Reporting a bug
 
 Helpful reports include your computer (on a Mac its chip and memory; on Windows and Linux its processor and graphics
-card), the system and DigUp versions (on Linux also the desktop, like GNOME or KDE, and Wayland or X11), what you did
+card), the system and CornerDesk versions (on Linux also the desktop, like GNOME or KDE, and Wayland or X11), what you did
 or searched for, and what you expected instead. Logs are in:
 
-- Mac: `~/Library/Application Support/DigUp/index.noindex` (`app.log` and `indexer.log`)
-- Windows: `%LOCALAPPDATA%\com.abdurrahim.DigUp\logs`, and `worker.log` in `%LOCALAPPDATA%\DigUp\index`
-- Linux: `~/.local/share/com.abdurrahim.DigUp/logs`, and `worker.log` in `~/.local/share/digup/index`
+- Mac: `~/Library/Application Support/CornerDesk/index.noindex` (`app.log` and `indexer.log`)
+- Windows: `%LOCALAPPDATA%\com.cornerdesk.app\logs`, and `worker.log` in `%LOCALAPPDATA%\CornerDesk\index`
+- Linux: `~/.local/share/com.cornerdesk.app/logs`, and `worker.log` in `~/.local/share/cornerdesk/index`
 
 They can contain file names and your searches, so look through them before you paste.
 

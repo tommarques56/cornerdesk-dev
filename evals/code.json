@@ -1,5 +1,5 @@
 {
- "base": "~/DigUpTestbed/code",
+ "base": "~/CornerDeskTestbed/code",
  "queries": [
   {
    "q": "code: retry a failed call with exponential backoff and random jitter",

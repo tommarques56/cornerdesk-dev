@@ -1,6 +1,6 @@
-# DigUp's icon: "One space"
+# CornerDesk's icon: "One space"
 
-Four tiles, for what DigUp searches (text, pictures, sound, video), around an amber D with the find glowing in it.
+Four tiles, for what CornerDesk searches (text, pictures, sound, video), around an amber D with the find glowing in it.
 Moss palette.
 
 - `appicon.svg`: the app icon (1024 × 1024, macOS icon grid). `../AppIcon.icns` holds it at 64 px and up.
@@ -13,7 +13,7 @@ Moss palette.
 - `tray.svg`: the logo in the menubar and in the Windows and Linux tray: `appicon-small.svg` cropped to its rounded
   square, without the drop shadow. `tray-dim.svg` (the tiles dimmed: indexing, their color coming back in a sweep as it
   goes) and `tray-paused.svg` (two bars in the D's place). Each is rendered to its `.png` at 64 px (WebKit, for the
-  glow); `StatusIcon` (`Sources/DigUpApp/StatusMenu.swift`) and the shell's `tray_icon.rs` draw from those.
+  glow); `StatusIcon` (`Sources/CornerDeskApp/StatusMenu.swift`) and the shell's `tray_icon.rs` draw from those.
 - `menubar.svg`: the menubar's earlier mark, a boxed D, in one color (until 2026-10-13).
 
 To rebuild `AppIcon.icns` after editing a source: render both SVGs to an iconset (`icon_16x16.png` and
