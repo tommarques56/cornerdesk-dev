@@ -827,11 +827,16 @@ fn setup(app: &mut tauri::App, options: Options) -> Result<(), Box<dyn std::erro
     if options.toggle || options.debug_show && options.debug_window.is_none() {
         // Started by the shortcut (CornerDesk wasn't running): the panel comes up as it would have.
         show_panel(&handle);
-    } else if options.debug_window.is_some() || shell.is_set_up() && !options.at_login && options.debug_query.is_none() {
-        // Opened by hand: the window, so opening CornerDesk never looks like nothing happened (at login it waits in the
-        // tray).
-        if let Err(error) = show_window(&handle) {
-            eprintln!("cornerdesk-shell: can't open the window: {error}");
+    } else if shell.is_set_up() && !options.at_login && options.debug_query.is_none() {
+        // Opened by hand: the Spotlight-style panel, the Mac's main surface, so opening CornerDesk on Windows and
+        // Linux feels like the Mac (at login it waits in the tray). The big window stays a Ctrl+O or the tray's away;
+        // debug runs that name a window still look at that one.
+        if options.debug_window.is_some() {
+            if let Err(error) = show_window(&handle) {
+                eprintln!("cornerdesk-shell: can't open the window: {error}");
+            }
+        } else {
+            show_panel(&handle);
         }
     }
     watch_hours(&handle);

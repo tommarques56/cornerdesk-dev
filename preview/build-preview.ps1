@@ -10,9 +10,10 @@ $mock = [System.IO.File]::ReadAllText("$root\preview\panel-preview.html")
 $mockJs = [regex]::Match($mock, '(?s)<script>\n(.*?)\n  </script>').Groups[1].Value
 
 $wrapper = @'
-body { background: #d9d9de; display: flex; justify-content: center; padding-top: 9vh; }
+/* Un fond "bureau" coloré pour que le verre du panneau se voie comme sur macOS. */
+body { background: linear-gradient(135deg, #1f3a5f 0%, #356652 45%, #d97b1a 100%);
+       display: flex; justify-content: center; padding-top: 9vh; }
 .panel { width: 780px; height: 560px; }
-@media (prefers-color-scheme: dark) { body { background: #111114; } }
 '@
 
 $html = $html.Replace('<link rel="stylesheet" href="panel.css">', "<style>`n$css`n$wrapper`n</style>")
