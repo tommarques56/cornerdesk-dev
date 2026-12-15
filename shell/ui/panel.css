@@ -1,20 +1,28 @@
-/* The search panel. Sizes and wording follow the Mac app's panel (Sources/CornerDeskApp/SearchPanelView.swift); the colors
-   are CornerDesk's (moss and amber) over the system's light or dark. */
+/* The search panel. Sizes and wording follow the Mac app's panel (Sources/CornerDeskApp/SearchPanelView.swift):
+   glass over the desktop like macOS, CornerDesk's moss and amber, 18pt corners, 36pt thumbnails, accent-tinted
+   selection. The colors are CornerDesk's over the system's light or dark. */
 
 :root {
   --amber: #f2a22a;
   --ember: #d97b1a;
   --moss: #356652;
+  --leaf: #4f8058;
+  --sprout: #a2c78e;
   --surface: #fbfbfb;
+  /* The glass: the Mac panel is windowBackgroundColor at 75% over a blur of what's behind it.
+     A touch more opaque than the Mac's, so small text keeps its contrast over busy desktops. */
+  --glass: rgba(250, 250, 252, 0.86);
   --text: #1d1d1f;
   --secondary: #6e6e73;
-  --tertiary: #a1a1a6;
+  --tertiary: #86868b;
   --line: rgba(0, 0, 0, 0.09);
-  --selected: rgba(10, 132, 255, 0.2);
+  --selected: rgba(10, 132, 255, 0.24);
+  --hover: rgba(0, 0, 0, 0.05);
   --chip: rgba(0, 0, 0, 0.06);
   --mark: rgba(242, 162, 42, 0.28);
   --link: #0a6fd8;
   --list-width: 330px;
+  --radius: 18px;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, Ubuntu, Cantarell,
     "Noto Sans", sans-serif;
   font-size: 13px;
@@ -24,11 +32,13 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --surface: #1f1f21;
+    --glass: rgba(30, 30, 32, 0.78);
     --text: #f2f2f7;
     --secondary: #a1a1a6;
-    --tertiary: #6e6e73;
+    --tertiary: #a1a1a6;
     --line: rgba(255, 255, 255, 0.1);
     --selected: rgba(10, 132, 255, 0.32);
+    --hover: rgba(255, 255, 255, 0.06);
     --chip: rgba(255, 255, 255, 0.09);
     --mark: rgba(242, 162, 42, 0.35);
     --link: #4aa3ff;
@@ -54,9 +64,13 @@ html, body {
   display: flex;
   flex-direction: column;
   height: 100vh;
-  background: var(--surface);
-  border-radius: 18px;
+  /* The Mac's glass: a translucent surface over a blur of the desktop, rounded 18, with its own shadow. */
+  background: var(--glass);
+  backdrop-filter: blur(30px) saturate(1.7);
+  -webkit-backdrop-filter: blur(30px) saturate(1.7);
+  border-radius: var(--radius);
   border: 1px solid var(--line);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.28), 0 4px 14px rgba(0, 0, 0, 0.14);
   overflow: hidden;
 }
 
@@ -68,7 +82,6 @@ html, body {
   left: calc(50% - 390px);
   width: 780px;
   height: 56px;
-  box-shadow: 0 22px 56px rgba(0, 0, 0, 0.3), 0 3px 12px rgba(0, 0, 0, 0.16);
 }
 
 /* The field */
@@ -87,7 +100,7 @@ html, body {
   height: 24px;
   flex: none;
   fill: none;
-  stroke: var(--ember);
+  stroke: url(#brand);   /* Brand.gradient, as the Mac's magnifier */
   stroke-width: 2.6;
   stroke-linecap: round;
 }
@@ -140,12 +153,18 @@ html, body {
   overflow-y: auto;
   padding: 6px 8px 10px;
   border-right: 1px solid var(--line);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(120, 120, 128, 0.35) transparent;
 }
+
+.list::-webkit-scrollbar { width: 8px; }
+.list::-webkit-scrollbar-thumb { background: rgba(120, 120, 128, 0.35); border-radius: 99px; }
+.list::-webkit-scrollbar-track { background: transparent; }
 
 .group-title {
   font-size: 10px;
   font-weight: 600;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--secondary);
   padding: 10px 10px 4px;
@@ -160,7 +179,8 @@ html, body {
   min-height: 46px;
 }
 
-.row.selected { background: var(--selected); }
+.row:hover { background: var(--hover); }
+.row.selected, .row.selected:hover { background: var(--selected); }
 
 .thumb {
   width: 36px;
@@ -232,7 +252,8 @@ html, body {
   font-size: 12px;
 }
 
-.weaker.selected { background: var(--selected); }
+.weaker:hover { background: var(--hover); }
+.weaker.selected, .weaker.selected:hover { background: var(--selected); }
 .weaker .chevron { transition: transform 0.12s; }
 .weaker.open .chevron { transform: rotate(90deg); }
 
@@ -354,9 +375,11 @@ html, body {
   border: 0;
   border-radius: 7px;
   padding: 5px 12px;
+  transition: filter 0.1s;
 }
 
-.buttons button:active { filter: brightness(0.92); }
+.buttons button:hover { filter: brightness(0.96); }
+.buttons button:active { filter: brightness(0.9); }
 
 .message {
   flex: 1;
@@ -391,9 +414,9 @@ html, body {
 
 /* The big preview (Space): the selected result over the whole panel, which grows to its tallest. */
 .big { position: absolute; inset: 0; z-index: 10; display: flex; flex-direction: column; border-radius: inherit;
-       overflow: hidden; background: var(--surface, #fbfbfb); }
+       overflow: hidden; background: var(--surface); }
 .big[hidden] { display: none; }
-.big .head { flex: none; display: flex; align-items: baseline; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line, rgba(0,0,0,0.1)); }
+.big .head { flex: none; display: flex; align-items: baseline; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
 .big .head .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .big .head .place { flex: none; font-size: 12px; opacity: 0.7; }
 .big .view { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 10px; overflow: auto; }

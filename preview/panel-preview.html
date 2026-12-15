@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>CornerDesk — preview</title>
+  <link rel="stylesheet" href="../shell/ui/panel.css">
+  <script>
+    // Mock de l'API Tauri pour voir le vrai panneau dans un navigateur classique.
+    // Les requetes du helper (`cornerdesk search-service`) sont repondues avec des resultats de demo.
+    "use strict";
+    const listeners = {};
+
+    const THUMBS = {
+      video:  (c1, c2) => svg(640, 360, c1, c2, "▶  0:06 — zèbre"),
+      image:  (c1, c2) => svg(640, 420, c1, c2, "🐕 photo"),
+      pdf:    (c1, c2) => svg(480, 620, c1, c2, "PDF — page 3"),
+      screen: (c1, c2) => svg(640, 400, c1, c2, "Payment declined"),
+      audio:  (c1, c2) => svg(640, 200, c1, c2, "♪ podcast"),
+      code:   (c1, c2) => svg(640, 360, "#1e1e2e", "#181825", "retry.ts"),
+      doc:    (c1, c2) => svg(480, 620, c1, c2, "note.txt"),
+    };
+    function svg(w, h, bg, fg, label) {
+      const s = `<svg xmlns='http://www.w3.org/2000/svg' width='${w}' height='${h}'>`
+        + `<rect width='100%' height='100%' fill='${bg}'/><rect x='8' y='8' width='${w - 16}' height='${h - 16}' rx='12' fill='${fg}' opacity='0.25'/>`
+        + `<text x='50%' y='52%' font-family='Segoe UI,sans-serif' font-size='${Math.round(w / 18)}' fill='#ffffff' text-anchor='middle'>${label}</text></svg>`;
+      return "data:image/svg+xml;base64," + btoa(unescape(encodeURIComponent(s)));
+    }
+
+    const HITS = [
+      { path: "C:\\Users\\tomma\\Videos\\masai-mara---day-2.mp4", kind: "video", segment: "frame",
+        segment_id: 11, loc: 6, z: 3.6, keyword_rank: 1, size: 84_300_000, modified: 1_797_500_000,
+        excerpt: "…a «zebra» crossing the Mara river with the herd…", info: { duration: 214 } },
+      { path: "C:\\Users\\tomma\\Documents\\lease---14-elm-street.pdf", kind: "pdf", segment: "page",
+        segment_id: 22, loc: 3, z: 2.9, keyword_rank: 2, size: 1_240_000, modified: 1_796_900_000,
+        excerpt: "Tenant may not keep «pets» on the premises without written consent…", info: { pages: 4 } },
+      { path: "C:\\Users\\tomma\\Pictures\\Screenshots\\payment-declined.png", kind: "screenshot", segment: "ocr",
+        segment_id: 33, z: 2.6, size: 402_000, modified: 1_797_800_000,
+        excerpt: "Your «payment» was «declined» — card ending 4417", info: { width: 1440, height: 900 } },
+      { path: "C:\\Dev\\billing\\src\\retry.ts", kind: "code", segment: "lines",
+        segment_id: 44, loc: 42, loc_end: 58, z: 2.4, size: 4_800, modified: 1_797_900_000,
+        excerpt: "async function retryWithBackoff(task, attempts = 5) { … }",
+        info: { repo: "C:\\Dev\\billing", lines: 120 } },
+      { path: "C:\\Users\\tomma\\Music\\sleep-tips-podcast.m4a", kind: "audio", segment: "audio",
+        segment_id: 55, loc: 25, z: 2.2, size: 58_000_000, modified: 1_795_000_000,
+        excerpt: "…they talk about how «sleep» works in cycles…", info: { duration: 3_620 } },
+      { path: "C:\\Users\\tomma\\Pictures\\dog-on-the-beach.jpg", kind: "image", segment: "image",
+        segment_id: 66, z: 1.9, size: 3_900_000, modified: 1_794_000_000,
+        excerpt: null, info: { width: 4032, height: 3024 } },
+      { path: "C:\\Users\\tomma\\Documents\\meeting-notes.txt", kind: "doc", segment: "chunk",
+        segment_id: 77, z: 0.4, size: 12_000, modified: 1_793_000_000,
+        excerpt: "…agenda for the weekly «meeting»…", info: {} },
+    ];
+
+    const PASSAGES = {
+      11: "…the herd reaches the riverbank at 0:06. A lone zebra crosses the shallow water while the wildebeest wait…",
+      22: "Section 8 — Pets. Tenant may not keep pets on the premises without prior written consent of the Landlord. Service animals are exempt…",
+      33: "Payment declined. Your payment of 42.90 EUR was declined — card ending 4417. Please try another method.",
+      44: "async function retryWithBackoff(task, attempts = 5) {\n  for (let i = 0; i < attempts; i++) {\n    try { return await task(); } catch (e) {\n      await sleep(Math.min(2 ** i * 250, 8000));\n    }\n  }\n}",
+      55: "…in this minute they talk about how sleep works in cycles, and why the first cycle matters…",
+    };
+
+    window.__TAURI__ = {
+      core: {
+        invoke: async (command, args) => {
+          if (command === "ask") {
+            const r = args.request;
+            if (r.op === "search") {
+              const hits = r.meaning ? HITS : HITS.filter((h) => h.keyword_rank != null);
+              return { hits, strong: r.meaning ? 4 : hits.length, meaning: !!r.meaning };
+            }
+            if (r.op === "text") return { text: PASSAGES[r.segment] ?? "" };
+            if (r.op === "render") {
+              const hit = HITS.find((h) => h.path === r.path);
+              const kind = hit?.kind === "video" ? "video" : hit?.kind === "pdf" ? "pdf"
+                : hit?.kind === "screenshot" ? "screen" : hit?.kind === "audio" ? "audio"
+                : hit?.kind === "code" ? "code" : hit?.kind === "doc" ? "doc" : "image";
+              return { image: THUMBS[kind]("#f2a22a", "#356652") };
+            }
+            return {};
+          }
+          if (command === "app_state") return { hasCode: true, badge: null };
+          if (command === "debug_query") return null;
+          return undefined; // panel_height, panel_area, prewarm, hide_panel…
+        },
+        convertFileSrc: (path) => {
+          const hit = HITS.find((h) => h.path === path);
+          const kind = hit?.kind === "video" ? "video" : hit?.kind === "audio" ? "audio" : "image";
+          return THUMBS[kind]("#f2a22a", "#356652");
+        },
+      },
+      path: { homeDir: async () => "C:\\Users\\tomma" },
+      event: {
+        listen: async (name, cb) => {
+          (listeners[name] ||= []).push(cb);
+          if (name === "panel-shown") setTimeout(() => cb({ payload: undefined }), 250);
+          return async () => {};
+        },
+      },
+    };
+  </script>
+</head>
+<body>
+  <main id="panel" class="panel">
+    <header class="field">
+      <svg class="glass" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="10" cy="10" r="6.5"/><path d="M15 15 L20.5 20.5"/>
+      </svg>
+      <input id="query" type="text" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Search"
+             placeholder="Describe it: “payment error screenshot”, “zebra in a video”…">
+      <span id="activity" class="activity" hidden></span>
+    </header>
+    <section id="body" class="body" hidden>
+      <div id="list" class="list" role="listbox" aria-label="Results"></div>
+      <div id="preview" class="preview" aria-live="polite"></div>
+    </section>
+    <footer id="footer" class="footer" hidden>
+      <span id="summary" class="summary"></span>
+      <span id="keys" class="keys"></span>
+    </footer>
+  </main>
+  <script src="../shell/ui/results.js"></script>
+  <script src="../shell/ui/panel.js"></script>
+</body>
+</html>
