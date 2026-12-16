@@ -656,7 +656,7 @@ fn main() {
             remove_folder, set_skipped, set_skip_types, set_index_hours, code_setup_info, set_code_folders, choose_code_folders,
             remove_code_folder, turn_off_code, set_code_editor, window_resized, copy_file, drag_out, set_hotkey, hold_hotkey,
             set_tray_click, check_for_updates, offer_update, set_update_checks, open_licenses,
-            composio_save, composio_accounts, composio_connect, composio_disconnect, composio_sync
+            composio_save, composio_accounts, composio_connect, composio_disconnect, composio_sync, composio_counts
         ])
         .build(tauri::generate_context!())
         .expect("CornerDesk couldn't start");
@@ -843,6 +843,7 @@ fn setup(app: &mut tauri::App, options: Options) -> Result<(), Box<dyn std::erro
         }
     }
     watch_hours(&handle);
+    start_connector_sync(&handle);
     updates::start(&handle);
     // The entry that opens CornerDesk at login is written again: it follows CornerDesk if it moved, and older ones didn't say
     // `--at-login`.
@@ -1362,32 +1363,108 @@ async fn composio_disconnect(shell: State<'_, Arc<Shell>>, toolkit: String, id: 
 }
 
 /// Settings → Connectors, Sync: reads the provider's content through the connection and indexes it like any folder.
+/// Each provider gets its own subfolder of the connectors folder, so Settings can show one row per
+/// connector with its own count, like a folder.
 #[tauri::command]
 async fn composio_sync(app: AppHandle, shell: State<'_, Arc<Shell>>, provider: String) -> Result<usize, String> {
-    ensure_token(&shell)?;
+    sync_provider(&app, &shell, &provider.to_ascii_lowercase()).await
+}
+
+/// One provider's sync, shared by the Sync button and the periodic check.
+async fn sync_provider(app: &AppHandle, shell: &State<'_, Arc<Shell>>, provider: &str) -> Result<usize, String> {
+    ensure_token(shell)?;
     let settings = shell.settings.lock().unwrap().clone();
     let active = composio::accounts(&route_for(&settings)).await?
-        .iter().any(|account| account.get("toolkit").and_then(Value::as_str).is_some_and(|toolkit| toolkit.eq_ignore_ascii_case(&provider))
+        .iter().any(|account| account.get("toolkit").and_then(Value::as_str).is_some_and(|toolkit| toolkit.eq_ignore_ascii_case(provider))
             && account.get("status").and_then(Value::as_str).is_some_and(|status| status.eq_ignore_ascii_case("active")));
     if !active {
         return Err(format!("{provider} isn't connected yet"));
     }
-    let out = connectors_folder(&shell);
-    let written = match provider.to_ascii_lowercase().as_str() {
-        "gmail" => composio::sync_gmail(&route_for(&settings), &out).await?,
+    let root = connectors_folder(shell);
+    let out = root.join(provider);
+    // Earlier syncs wrote flat files beside the index; they move into the provider's folder so each
+    // connector counts its own content.
+    move_old_connector_files(&root, provider);
+    let done = |step: usize, total: usize| {
+        set_status(app, &format!("Reading {provider}: {step} of {total} messages…"));
+    };
+    let written = match provider {
+        "gmail" => composio::sync_gmail(&route_for(&settings), &out, |step, total| done(step, total)).await?,
         "notion" => composio::sync_notion(&route_for(&settings), &out).await?,
         "drive" => composio::sync_drive(&route_for(&settings), &out).await?,
         _ => return Err(format!("{provider} isn't ready yet")),
     };
     {
         let mut settings = shell.settings.lock().unwrap();
-        if !settings.folders.iter().any(|folder| Path::new(folder) == out) {
-            settings.folders.push(out.display().to_string());
+        if !settings.folders.iter().any(|folder| Path::new(folder) == out)
+            && !settings.folders.iter().any(|folder| Path::new(folder) == root) {
+            settings.folders.push(root.display().to_string());
             settings.save(&shell.settings_path).map_err(|error| error.to_string())?;
         }
     }
-    run_index(&app);
+    run_index(app);
     Ok(written)
+}
+
+/// Folders flat files an earlier sync left in the connectors folder, into the provider's subfolder.
+fn move_old_connector_files(root: &Path, provider: &str) {
+    let Ok(entries) = std::fs::read_dir(root) else { return };
+    let out = root.join(provider);
+    let _ = std::fs::create_dir_all(&out);
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        let belongs = match provider {
+            "gmail" => name.starts_with("gmail-") && name.ends_with(".txt"),
+            "notion" => name.starts_with("notion-") && name.ends_with(".md"),
+            _ => matches!(path.extension().and_then(|extension| extension.to_str()), Some("txt") | Some("csv")),
+        };
+        if belongs {
+            let _ = std::fs::rename(&path, out.join(&name));
+        }
+    }
+}
+
+/// Settings: how many documents each connector holds on disk (its subfolder of the connectors folder).
+#[tauri::command]
+fn composio_counts(shell: State<'_, Arc<Shell>>) -> Value {
+    let root = connectors_folder(&shell);
+    let count = |provider: &str| -> u64 {
+        std::fs::read_dir(root.join(provider)).map(|entries| entries.flatten()
+            .filter(|entry| entry.path().is_file()).count() as u64).unwrap_or(0)
+    };
+    json!({"gmail": count("gmail"), "notion": count("notion"), "drive": count("drive")})
+}
+
+/// Connectors are checked like folders: every fifteen minutes each connected provider is read again
+/// (the sync skips what's already on disk, so a check only fetches what arrived since) and the index
+/// picks up what's new. Runs once shortly after a start too.
+fn start_connector_sync(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(20)).await;
+        loop {
+            let configured = {
+                let shell = app.state::<Arc<Shell>>();
+                let settings = shell.settings.lock().unwrap();
+                !settings.composio_key.is_empty() || !settings.composio_proxy.is_empty()
+            };
+            if configured {
+                for provider in ["gmail", "notion", "drive"] {
+                    if let Err(error) = sync_provider(&app, &app.state(), provider).await {
+                        // Nothing connected (the usual case for two of the three): not a problem to show.
+                        if !error.contains("isn't connected yet") {
+                            eprintln!("cornerdesk-shell: {provider} connector sync: {error}");
+                        }
+                    }
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(15 * 60)).await;
+        }
+    });
 }
 
 /// Settings → General, recording a new shortcut: the current one is let go meanwhile (`held`), so that pressing it

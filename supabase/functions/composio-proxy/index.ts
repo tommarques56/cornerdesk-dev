@@ -72,9 +72,19 @@ Deno.serve(async (request) => {
       case "disconnect": {
         const { data: row } = await db.from("connections").select("account_id").eq("user_token", user)
           .eq("toolkit", toolkit).maybeSingle();
-        if (row?.account_id) {
+        // The app knows the account from the list; the table only holds connections started through
+        // this proxy, so a connection made elsewhere (or before) falls back to what Composio reports.
+        let accountId = String(body.accountId ?? "");
+        if (!accountId && row?.account_id) accountId = String(row.account_id);
+        if (!accountId) {
+          const data = await mcp("COMPOSIO_MANAGE_CONNECTIONS", { toolkits: [{ name: toolkit, action: "list" }] });
+          const result = (data.results as Record<string, Record<string, unknown>>)?.[toolkit] ?? {};
+          const accounts = (result.accounts ?? []) as Array<Record<string, unknown>>;
+          accountId = String(accounts[0]?.id ?? "");
+        }
+        if (accountId) {
           await mcp("COMPOSIO_MANAGE_CONNECTIONS", {
-            toolkits: [{ name: toolkit, action: "remove", account_id: row.account_id }],
+            toolkits: [{ name: toolkit, action: "remove", account_id: accountId }],
           });
         }
         await db.from("connections").delete().eq("user_token", user).eq("toolkit", toolkit);

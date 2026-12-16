@@ -87,3 +87,16 @@ select.field {
 }
 #connector-cards .side button:hover { color: var(--text); text-decoration: underline; }
 #composio-msg { margin-top: 12px; word-break: break-word; }
+
+/* Connectors as virtual folders in the Folders tab: the same row look, with their buttons. */
+.row .side.connector-side { display: flex; align-items: center; gap: 8px; flex: none; }
+.row .side.connector-side button {
+  font: inherit; font-size: 12px; color: var(--secondary); background: none; border: 0; padding: 2px 4px; cursor: pointer;
+}
+.row .side.connector-side button:hover { color: var(--text); text-decoration: underline; }
+.row .side.connector-side button:disabled { cursor: default; text-decoration: none; opacity: 0.6; }
+.row .name .tag {
+  font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 99px;
+  background: color-mix(in srgb, var(--moss) 30%, transparent);
+}
+#connector-folder-rows { margin-top: 0; }

@@ -32,7 +32,7 @@ function showTab(name) {
     button.setAttribute("aria-selected", String(button.dataset.tab === name));
   }
   for (const tab of document.querySelectorAll(".tab")) tab.hidden = tab.id !== name;
-  if (name === "folders") loadSummaries();
+  if (name === "folders") { loadSummaries(); loadComposioData().then(renderFolders); }
   if (name === "code") loadCodeSummaries();
   if (name === "connectors") loadComposio();
 }
@@ -180,6 +180,7 @@ function renderFolders() {
     }));
     skipped.append(row);
   }
+  renderConnectorRows();
 }
 
 /// The fields: set from the settings when the window opens or they change, never while you're editing them.
@@ -429,8 +430,27 @@ $("code-off-go").onclick = async () => {
 
 const PROVIDERS = [["gmail", "Gmail"], ["notion", "Notion"], ["drive", "Drive"]];
 let composioAccounts = [];
+let composioCounts = null;     // documents on disk per provider
+let syncingProvider = null;    // the provider a Sync is reading right now
 
-/// The key field and one row per provider: the connection behind it, Connect / Sync / Disconnect.
+/// The connections in the Composio account, and how many documents each connector holds.
+async function loadComposioData() {
+  if (!info.composio?.key && !info.composio?.proxy) {
+    composioAccounts = [];
+    composioCounts = null;
+    return;
+  }
+  try {
+    composioAccounts = await invoke("composio_accounts");
+  } catch (error) {
+    message(String(error));
+  }
+  try {
+    composioCounts = await invoke("composio_counts");
+  } catch { /* the counts are a nicety; the rows stand without them */ }
+}
+
+/// The Connectors tab: one row per provider — the connection behind it, Connect / Sync / Disconnect.
 /// With a proxy configured the key lives server-side, so the field goes away.
 function renderConnectors() {
   $("composio-key").value = info.composio?.key || "";
@@ -439,29 +459,71 @@ function renderConnectors() {
   cards.replaceChildren();
   for (const [slug, name] of PROVIDERS) {
     const account = composioAccounts.find((item) => (item.toolkit || "").toLowerCase() === slug);
+    const count = composioCounts ? composioCounts[slug] || 0 : null;
     const row = element("div", "row");
     const text = element("div", "text");
     text.append(element("div", "name", name));
-    text.append(element("div", "path", account
-      ? `${account.status === "active" ? "connected" : "waiting for sign-in"}${account.who ? ` · ${account.who}` : ""}`
-      : "not connected"));
-    const side = element("div", "side");
-    if (account?.status === "active") {
-      side.append(connectorButton("Sync", () => syncProvider(slug)));
-      side.append(connectorButton("Disconnect", () => {
-        invoke("composio_disconnect", { toolkit: slug, id: account.id }).then(() => loadComposio()).catch(fail);
-      }));
-    } else {
-      side.append(connectorButton("Connect", () => connectProvider(slug)));
-    }
+    text.append(element("div", "path", [
+      account ? (account.status === "active" ? "connected" : "waiting for sign-in") : "not connected",
+      account?.who,
+      count != null ? `${count.toLocaleString()} ${count === 1 ? "document" : "documents"} on this computer` : null,
+    ].filter(Boolean).join(" · ")));
+    const side = connectorSide(slug, account);
     row.append(text, side);
     cards.append(row);
   }
 }
 
-function connectorButton(label, action) {
+/// The buttons beside a connector: Sync + Disconnect when it's connected, Connect otherwise.
+function connectorSide(slug, account) {
+  const side = element("div", "side connector-side");
+  const busy = syncingProvider === slug;
+  if (account?.status === "active") {
+    side.append(connectorButton(busy ? "Syncing…" : "Sync", () => syncProvider(slug), busy));
+    side.append(connectorButton("Disconnect", () => disconnectProvider(slug, account), busy));
+  } else {
+    side.append(connectorButton("Connect", () => connectProvider(slug), busy));
+  }
+  return side;
+}
+
+/// The Folders tab: each connector as a virtual folder, with the same look as a real one — its name,
+/// what's behind it, how much is indexed — and the Connect / Sync / Disconnect buttons.
+function renderConnectorRows() {
+  const rows = $("connector-folder-rows");
+  if (!rows) return;
+  rows.replaceChildren();
+  if (!info.composio?.key && !info.composio?.proxy) {
+    rows.append(element("div", "empty", "None yet. The Connectors tab sets the key or the proxy, then connects Gmail, "
+      + "Notion or Drive."));
+    return;
+  }
+  for (const [slug, name] of PROVIDERS) {
+    const account = composioAccounts.find((item) => (item.toolkit || "").toLowerCase() === slug);
+    const count = composioCounts ? composioCounts[slug] || 0 : null;
+    const row = element("div", "row");
+    const text = element("div", "text");
+    const nameEl = element("div", "name", name);
+    nameEl.append(element("span", "tag", "virtual folder"));
+    text.append(nameEl);
+    text.append(element("div", "path", account
+      ? `${account.status === "active" ? "connected" : "waiting for sign-in"}${account.who ? ` · ${account.who}` : ""}`
+      : "not connected"));
+    if (count != null) {
+      text.append(element("div", "counts", count
+        ? `${count.toLocaleString()} ${count === 1 ? "document" : "documents"} indexed`
+        : "nothing indexed yet"));
+    }
+    const side = connectorSide(slug, account);
+    row.append(text, side);
+    rows.append(row);
+  }
+}
+
+function connectorButton(label, action, disabled) {
   const button = element("button", "", label);
   button.onclick = action;
+  button.disabled = Boolean(disabled);
   return button;
 }
 
@@ -486,39 +548,62 @@ function message(text) {
 async function connectProvider(slug) {
   try {
     await persistComposio();
+    message(`Opening the sign-in page for ${slug}… Sign in there, then come back: the row turns "connected" by itself.`);
     const url = await invoke("composio_connect", { provider: slug });
-    message(`Sign in in the browser, then come back and press Sync: ${url}`);
+    message(`Sign in in the browser (${url}), then come back — the connector picks itself up within a minute.`);
+    // The sign-in happens outside the app: the rows ask again shortly after, so a finished link shows up.
+    setTimeout(() => {
+      loadComposioData().then(() => { renderConnectors(); renderConnectorRows(); });
+    }, 45000);
+  } catch (error) {
+    fail(error);
+  }
+}
+
+async function disconnectProvider(slug, account) {
+  try {
+    await invoke("composio_disconnect", { toolkit: slug, id: account.id });
+    await loadComposioData();
+    renderConnectors();
+    renderConnectorRows();
+    message(`${slug} disconnected.`);
   } catch (error) {
     fail(error);
   }
 }
 
 async function syncProvider(slug) {
-  message(`Reading ${slug}…`);
+  syncingProvider = slug;
+  renderConnectors();
+  renderConnectorRows();
+  message(`Reading all of ${slug} — the first read takes a while for a big mailbox; later ones only fetch what's new.`);
   try {
     const written = await invoke("composio_sync", { provider: slug });
-    message(`${written} ${written === 1 ? "document" : "documents"} indexed from ${slug}.`);
+    message(`${written} ${written === 1 ? "new document" : "new documents"} indexed from ${slug}.`);
     await refresh();
+    await loadComposioData();
   } catch (error) {
     fail(error);
   }
+  syncingProvider = null;
+  renderConnectors();
+  renderConnectorRows();
 }
 
 /// The tab's contents: the connections in the Composio account, or the API's own complaint.
 async function loadComposio() {
   if (!info.composio?.key && !info.composio?.proxy) {
     composioAccounts = [];
+    composioCounts = null;
     renderConnectors();
-    message("Put the Composio key first (dashboard.composio.dev → Settings → Sessions & API Key), then reopen this tab.");
+    renderConnectorRows();
+    message("Put the Composio key first (dashboard.composio.dev → Settings → Sessions & API Key), or set your proxy "
+      + "server, then reopen this tab.");
     return;
   }
-  try {
-    composioAccounts = await invoke("composio_accounts");
-  } catch (error) {
-    composioAccounts = composioAccounts || [];
-    message(String(error));
-  }
+  await loadComposioData();
   renderConnectors();
+  renderConnectorRows();
 }
 
 // MARK: Storage
@@ -610,6 +695,7 @@ async function refresh() {
   renderGeneral();
   renderStatus();
   renderFolders();
+  renderConnectorRows();
   renderFields();
   renderStorage();
   renderCode();

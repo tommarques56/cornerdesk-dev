@@ -119,7 +119,7 @@ pub async fn disconnect(route: &Route<'_>, toolkit: &str, account_id: &str) -> R
             Ok(())
         }
         Route::Proxy { url, token } => {
-            call_proxy(url, token, json!({"action": "disconnect", "toolkit": toolkit})).await?;
+            call_proxy(url, token, json!({"action": "disconnect", "toolkit": toolkit, "account_id": account_id})).await?;
             Ok(())
         }
     }
@@ -152,14 +152,38 @@ async fn proxy(route: &Route<'_>, toolkit: &str, endpoint: &str, method: &str, h
     })
 }
 
-/// Gmail's newest messages, as text files under `out`.
-pub async fn sync_gmail(route: &Route<'_>, out: &Path) -> Result<usize, String> {
+/// Gmail's messages — the whole mailbox, however old — as text files under `out`. The list is paged
+/// to the end (Gmail reports up to 500 ids per page); messages already on disk from an earlier sync
+/// are left alone, so a periodic sync only reads what arrived since. `done` is called as each message
+/// lands, so the caller can show progress.
+pub async fn sync_gmail(route: &Route<'_>, out: &Path, mut done: impl FnMut(usize, usize)) -> Result<usize, String> {
     std::fs::create_dir_all(out).map_err(|error| error.to_string())?;
-    let list = proxy(route, "gmail", "https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=25",
-        "GET", &[], None).await?;
-    let ids = list.pointer("/messages").and_then(Value::as_array).cloned().unwrap_or_default();
+    let mut ids: Vec<String> = Vec::new();
+    let mut page: Option<String> = None;
+    loop {
+        let mut endpoint = String::from("https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=500");
+        if let Some(token) = &page {
+            endpoint.push_str(&format!("&pageToken={token}"));
+        }
+        let list = proxy(route, "gmail", &endpoint, "GET", &[], None).await?;
+        for message in list.pointer("/messages").and_then(Value::as_array).cloned().unwrap_or_default() {
+            if let Some(id) = message.get("id").and_then(Value::as_str) {
+                ids.push(id.to_string());
+            }
+        }
+        page = list.pointer("/nextPageToken").and_then(Value::as_str).map(str::to_string);
+        if page.is_none() {
+            break;
+        }
+    }
+    let total = ids.len();
     let mut written = 0;
-    for id in ids.iter().filter_map(|message| message.get("id").and_then(Value::as_str)) {
+    for (step, id) in ids.iter().enumerate() {
+        done(step + 1, total);
+        // Already read by an earlier sync: the periodic check only fetches what's new.
+        if out.join(format!("gmail-{id}.txt")).exists() {
+            continue;
+        }
         let message = proxy(route, "gmail",
             &format!("https://gmail.googleapis.com/gmail/v1/users/me/messages/{id}?format=full"), "GET", &[], None).await?;
         let payload = &message["payload"];
@@ -186,15 +210,29 @@ pub async fn sync_gmail(route: &Route<'_>, out: &Path) -> Result<usize, String> 
     Ok(written)
 }
 
-/// Notion pages the connection can see, as text files under `out`.
+/// Notion pages the connection can see, as text files under `out`. The search is paged to the end.
 pub async fn sync_notion(route: &Route<'_>, out: &Path) -> Result<usize, String> {
     std::fs::create_dir_all(out).map_err(|error| error.to_string())?;
     const VERSION: (&str, &str) = ("Notion-Version", "2022-06-28");
-    let search = proxy(route, "notion", "https://api.notion.com/v1/search", "POST", &[VERSION],
-        Some(json!({"page_size": 25}))).await?;
-    let pages = search.pointer("/results").and_then(Value::as_array).cloned().unwrap_or_default();
+    let mut pages: Vec<Value> = Vec::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        let mut body = json!({"page_size": 100});
+        if let Some(cursor) = &cursor {
+            body["start_cursor"] = json!(cursor);
+        }
+        let search = proxy(route, "notion", "https://api.notion.com/v1/search", "POST", &[VERSION],
+            Some(body)).await?;
+        pages.extend(search.pointer("/results").and_then(Value::as_array).cloned().unwrap_or_default());
+        let more = search.pointer("/has_more").and_then(Value::as_bool) == Some(true);
+        cursor = search.pointer("/next_cursor").and_then(Value::as_str).map(str::to_string);
+        if !more || cursor.is_none() {
+            break;
+        }
+    }
+    let pages = pages.into_iter().filter(|page| page.get("object").and_then(Value::as_str) == Some("page")).collect::<Vec<_>>();
     let mut written = 0;
-    for page in pages.iter().filter(|page| page.get("object").and_then(Value::as_str) == Some("page")) {
+    for page in &pages {
         let Some(id) = page.get("id").and_then(Value::as_str) else { continue };
         let title = title_of(page).unwrap_or_else(|| "page".to_string());
         let blocks = proxy(route, "notion", &format!("https://api.notion.com/v1/blocks/{id}/page_size?page_size=100"),
@@ -222,13 +260,26 @@ pub async fn sync_notion(route: &Route<'_>, out: &Path) -> Result<usize, String>
     Ok(written)
 }
 
-/// Drive's Google Docs, Sheets and Slides, as text files under `out`. Binary files (PDFs, pictures)
-/// are left out for now: the proxy carries text, and the indexer reads the text files like any other.
+/// Drive's Google Docs, Sheets and Slides, as text files under `out`. The file list is paged to the
+/// end. Binary files (PDFs, pictures) are left out for now: the proxy carries text, and the indexer
+/// reads the text files like any other.
 pub async fn sync_drive(route: &Route<'_>, out: &Path) -> Result<usize, String> {
     std::fs::create_dir_all(out).map_err(|error| error.to_string())?;
-    let list = proxy(route, "drive",
-        "https://www.googleapis.com/drive/v3/files?pageSize=25&fields=files(id,name,mimeType)", "GET", &[], None).await?;
-    let files = list.pointer("/files").and_then(Value::as_array).cloned().unwrap_or_default();
+    let mut files: Vec<Value> = Vec::new();
+    let mut page: Option<String> = None;
+    loop {
+        let mut endpoint = String::from(
+            "https://www.googleapis.com/drive/v3/files?pageSize=1000&fields=nextPageToken,files(id,name,mimeType)");
+        if let Some(token) = &page {
+            endpoint.push_str(&format!("&pageToken={token}"));
+        }
+        let list = proxy(route, "drive", &endpoint, "GET", &[], None).await?;
+        files.extend(list.pointer("/files").and_then(Value::as_array).cloned().unwrap_or_default());
+        page = list.pointer("/nextPageToken").and_then(Value::as_str).map(str::to_string);
+        if page.is_none() {
+            break;
+        }
+    }
     let mut written = 0;
     for file in files {
         let Some(id) = file.get("id").and_then(Value::as_str) else { continue };
