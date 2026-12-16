@@ -428,10 +428,9 @@ $("code-off-go").onclick = async () => {
 // MARK: Connectors (Composio)
 
 const PROVIDERS = [["gmail", "Gmail"], ["notion", "Notion"], ["drive", "Drive"]];
-let composioConfigs = [];
 let composioAccounts = [];
 
-/// The key field and one row per provider: its auth config, its connection, Connect / Sync / Disconnect.
+/// The key field and one row per provider: the connection behind it, Connect / Sync / Disconnect.
 function renderConnectors() {
   $("composio-key").value = info.composio?.key || "";
   const cards = $("connector-cards");
@@ -441,27 +440,17 @@ function renderConnectors() {
     const row = element("div", "row");
     const text = element("div", "text");
     text.append(element("div", "name", name));
-    text.append(element("div", "path", account ? `connected (${account.status || "active"})` : "not connected"));
+    text.append(element("div", "path", account
+      ? `${account.status === "active" ? "connected" : "waiting for sign-in"}${account.who ? ` · ${account.who}` : ""}`
+      : "not connected"));
     const side = element("div", "side");
-    const select = element("select", "field");
-    select.dataset.provider = slug;
-    const configs = composioConfigs.filter((config) => (config.toolkit || "").toLowerCase() === slug);
-    const placeholder = element("option", "", configs.length ? "Choose an auth config…" : `No auth config in Composio for ${name}`);
-    placeholder.value = "";
-    select.append(placeholder);
-    for (const config of configs) {
-      const option = element("option", "", config.name || config.id);
-      option.value = config.id;
-      select.append(option);
-    }
-    select.value = info.composio?.authConfigs?.[slug] || "";
-    select.onchange = persistComposio;
-    side.append(select);
-    side.append(connectorButton(account ? "Sync" : "Connect", () => (account ? syncProvider(slug) : connectProvider(slug))));
-    if (account) {
+    if (account?.status === "active") {
+      side.append(connectorButton("Sync", () => syncProvider(slug)));
       side.append(connectorButton("Disconnect", () => {
-        invoke("composio_disconnect", { id: account.id }).then(() => loadComposio()).catch(fail);
+        invoke("composio_disconnect", { toolkit: slug, id: account.id }).then(() => loadComposio()).catch(fail);
       }));
+    } else {
+      side.append(connectorButton("Connect", () => connectProvider(slug)));
     }
     row.append(text, side);
     cards.append(row);
@@ -474,20 +463,18 @@ function connectorButton(label, action) {
   return button;
 }
 
-/// The key and the chosen auth configs, saved together.
+/// The key, saved on change.
 async function persistComposio() {
-  const authConfigs = {};
-  for (const select of document.querySelectorAll("#connector-cards select")) {
-    if (select.value) authConfigs[select.dataset.provider] = select.value;
-  }
-  info.composio = { ...(info.composio || {}), key: $("composio-key").value, authConfigs };
+  info.composio = { ...(info.composio || {}), key: $("composio-key").value };
   try {
-    await invoke("composio_save", { key: $("composio-key").value, authConfigs });
+    await invoke("composio_save", { key: $("composio-key").value });
     message("saved");
   } catch (error) {
     fail(error);
   }
 }
+
+$("composio-key").addEventListener("change", persistComposio);
 
 function message(text) {
   $("composio-msg").hidden = false;
@@ -515,25 +502,19 @@ async function syncProvider(slug) {
   }
 }
 
-/// The tab's contents: the project's auth configs and connections, or the API's own complaint.
+/// The tab's contents: the connections in the Composio account, or the API's own complaint.
 async function loadComposio() {
   if (!info.composio?.key) {
-    composioConfigs = [];
     composioAccounts = [];
     renderConnectors();
-    message("Put the Composio key first (dashboard.composio.dev → API keys), then reopen this tab.");
+    message("Put the Composio key first (dashboard.composio.dev → Settings → Sessions & API Key), then reopen this tab.");
     return;
   }
   try {
-    composioConfigs = await invoke("composio_auth_configs_list");
-  } catch (error) {
-    composioConfigs = [];
-    message(String(error));
-  }
-  try {
     composioAccounts = await invoke("composio_accounts");
-  } catch {
+  } catch (error) {
     composioAccounts = composioAccounts || [];
+    message(String(error));
   }
   renderConnectors();
 }
