@@ -1376,6 +1376,7 @@ async fn composio_sync(app: AppHandle, shell: State<'_, Arc<Shell>>, provider: S
     let written = match provider.to_ascii_lowercase().as_str() {
         "gmail" => composio::sync_gmail(&route_for(&settings), &out).await?,
         "notion" => composio::sync_notion(&route_for(&settings), &out).await?,
+        "drive" => composio::sync_drive(&route_for(&settings), &out).await?,
         _ => return Err(format!("{provider} isn't ready yet")),
     };
     {

@@ -69,7 +69,7 @@ fn first(text: &str) -> String {
 /// The connections per toolkit: toolkit, id, status and the email or name behind them.
 pub async fn accounts(route: &Route<'_>) -> Result<Vec<Value>, String> {
     let mut out = Vec::new();
-    for toolkit in ["gmail", "notion"] {
+    for toolkit in ["gmail", "notion", "drive"] {
         let results = match route {
             Route::Direct(key) => {
                 let data = call_mcp(key, "COMPOSIO_MANAGE_CONNECTIONS", json!({"toolkits": [
@@ -217,6 +217,45 @@ pub async fn sync_notion(route: &Route<'_>, out: &Path) -> Result<usize, String>
             });
         }
         std::fs::write(out.join(format!("notion-{id}.md")), lines.join("\n")).map_err(|error| error.to_string())?;
+        written += 1;
+    }
+    Ok(written)
+}
+
+/// Drive's Google Docs, Sheets and Slides, as text files under `out`. Binary files (PDFs, pictures)
+/// are left out for now: the proxy carries text, and the indexer reads the text files like any other.
+pub async fn sync_drive(route: &Route<'_>, out: &Path) -> Result<usize, String> {
+    std::fs::create_dir_all(out).map_err(|error| error.to_string())?;
+    let list = proxy(route, "drive",
+        "https://www.googleapis.com/drive/v3/files?pageSize=25&fields=files(id,name,mimeType)", "GET", &[], None).await?;
+    let files = list.pointer("/files").and_then(Value::as_array).cloned().unwrap_or_default();
+    let mut written = 0;
+    for file in files {
+        let Some(id) = file.get("id").and_then(Value::as_str) else { continue };
+        let name = file.get("name").and_then(Value::as_str).unwrap_or(id);
+        let (export, extension) = match file.get("mimeType").and_then(Value::as_str).unwrap_or_default() {
+            "application/vnd.google-apps.document" =>
+                (format!("https://www.googleapis.com/drive/v3/files/{id}/export?mimeType=text/plain"), "txt"),
+            "application/vnd.google-apps.spreadsheet" =>
+                (format!("https://www.googleapis.com/drive/v3/files/{id}/export?mimeType=text/csv"), "csv"),
+            "application/vnd.google-apps.presentation" =>
+                (format!("https://www.googleapis.com/drive/v3/files/{id}/export?mimeType=text/plain"), "txt"),
+            _ => continue,
+        };
+        let text = match proxy(route, "drive", &export, "GET", &[], None).await? {
+            Value::String(text) => text,
+            _ => continue,
+        };
+        if text.trim().is_empty() {
+            continue;
+        }
+        let mut safe: String = name.chars()
+            .map(|character| if character.is_alphanumeric() || character == ' ' || character == '-' { character } else { '_' })
+            .collect();
+        if safe.is_empty() {
+            safe = id.to_string();
+        }
+        std::fs::write(out.join(format!("{safe}.{extension}")), text).map_err(|error| error.to_string())?;
         written += 1;
     }
     Ok(written)
