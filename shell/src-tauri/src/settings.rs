@@ -63,9 +63,13 @@ pub struct WindowPlace {
 }
 
 impl Settings {
-    /// The file's settings, or the defaults when there's none (or it can't be read).
+    /// The file's settings, or the defaults when there's none (or it can't be read). A BOM, which some editors
+    /// leave at the start, is skipped: the rest still reads.
     pub fn load(path: &Path) -> Settings {
-        std::fs::read(path).ok().and_then(|data| serde_json::from_slice(&data).ok()).unwrap_or_default()
+        std::fs::read(path).ok().map(|data| {
+            let data = data.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&data);
+            serde_json::from_slice(data).unwrap_or_default()
+        }).unwrap_or_default()
     }
 
     /// Written whole to a temporary file first, so a crash never leaves half of it.
