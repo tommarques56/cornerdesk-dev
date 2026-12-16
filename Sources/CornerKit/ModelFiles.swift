@@ -14,22 +14,45 @@ public enum ModelFiles {
     public static let revision = "bfcd298762cc34d0357ece5ebdd31791a3a374d8"
 
     public struct File: Sendable, Equatable {
+        public let repository: String
+        public let revision: String
         public let name: String
         public let bytes: Int64
         public let sha256: String
 
+        public init(repository: String, revision: String, name: String, bytes: Int64, sha256: String) {
+            self.repository = repository
+            self.revision = revision
+            self.name = name
+            self.bytes = bytes
+            self.sha256 = sha256
+        }
+
         /// Hugging Face's address for this file at the pinned revision (it redirects to a CDN that takes HTTP ranges).
         public var url: URL {
-            URL(string: "https://huggingface.co/\(ModelFiles.repository)/resolve/\(ModelFiles.revision)/\(name)")!
+            URL(string: "https://huggingface.co/\(repository)/resolve/\(revision)/\(name)")!
         }
     }
 
     /// The text model (310 MB): all that queries need.
-    public static let text = File(name: "embeddinggemma-2-Q8_0.gguf", bytes: 309_855_456,
+    public static let text = File(repository: repository, revision: revision, name: "embeddinggemma-2-Q8_0.gguf",
+                                  bytes: 309_855_456,
                                   sha256: "2188ac1deca4b77dffefd603c2776a9d76d9d74ec01841392982ebb840b09135")
     /// The image and audio encoders (555 MB).
-    public static let media = File(name: "mmproj-embeddinggemma-2-Q8_0.gguf", bytes: 554_821_024,
+    public static let media = File(repository: repository, revision: revision, name: "mmproj-embeddinggemma-2-Q8_0.gguf",
+                                   bytes: 554_821_024,
                                    sha256: "c4a8a52691ecef40618438928bdf9e68379b854e24166f292592353db0aab64f")
+
+    /// The chat model: Qwen3-4B-Instruct-2507 (Apache 2.0) in unsloth's Q4_K_M conversion, at a pinned revision. It
+    /// answers questions over the indexed files (`LlamaChat`), downloaded on first ask with
+    /// `cornerdesk download-model --chat`. Kept out of `all`: it's optional, and 2.5 GB more to fetch.
+    public enum ChatModel {
+        public static let repository = "unsloth/Qwen3-4B-Instruct-2507-GGUF"
+        public static let revision = "a06e946bb6b655725eafa393f4a9745d460374c9"
+        public static let file = File(repository: repository, revision: revision,
+                                      name: "Qwen3-4B-Instruct-2507-Q4_K_M.gguf", bytes: 2_497_281_120,
+                                      sha256: "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597")
+    }
     /// In download order.
     public static let all = [text, media]
     public static let totalBytes = all.reduce(0) { $0 + $1.bytes }

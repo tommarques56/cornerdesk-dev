@@ -110,6 +110,28 @@ final class SearchService: @unchecked Sendable {   // its state is guarded by `l
                     }
                     continue
                 }
+                if op == "ask" {
+                    // A question runs apart from the request loop: retrieval is quick, but the answer takes seconds to
+                    // minutes, and typing must keep being answered. Its pieces go out as events (no id); the whole
+                    // answer arrives as this request's reply when it's done.
+                    let request = UncheckedSendable(request)
+                    Thread.detachNewThread { [self] in
+                        var reply: [String: Any]
+                        do { reply = try ask(request.value) } catch {
+                            reply = ["ok": false, "error": String("\(error)".prefix(500))]
+                        }
+                        reply["id"] = request.value["id"] ?? NSNull()
+                        write(reply)
+                    }
+                    continue
+                }
+                if op == "ask_stop" {
+                    cancelAsk()
+                    reply = ["ok": true]
+                    reply["id"] = id
+                    write(reply)
+                    continue
+                }
                 reply = try lock.withLock { try handle(op, request) }
             } catch {
                 reply = ["ok": false, "error": String("\(error)".prefix(500))]
@@ -225,6 +247,103 @@ final class SearchService: @unchecked Sendable {   // its state is guarded by `l
         default:
             throw CLIError("unknown op \(op)")
         }
+    }
+
+    // MARK: Asking (the chat model over the index)
+
+    private var chatModel: LlamaChat?
+    private let chatLock = NSLock()
+    private var askStop = false
+
+    /// Stops the answer in flight, at its next token: the shell asks this when a new question starts or Escape ends it.
+    private func cancelAsk() {
+        chatLock.lock()
+        askStop = true
+        chatLock.unlock()
+    }
+
+    /// One question, answered over the index: the best matches retrieved exactly as a search retrieves them, their
+    /// passages handed to the chat model (Qwen3), the answer streamed as `ask_token` events and returned whole.
+    private func ask(_ request: [String: Any]) throws -> [String: Any] {
+        let started = Date()
+        let tag = request["tag"] as? String ?? ""
+        let text = request["q"] as? String ?? ""
+        let code = request["code"] as? Bool ?? false
+        guard !text.isEmpty else { throw CLIError("what should I answer?") }
+        chatLock.lock()
+        askStop = false
+        chatLock.unlock()
+
+        emit(["event": "ask_state", "tag": tag, "state": "searching"])
+        // Retrieval, under the service's lock as a search does it: the meaning vector when the encoder is ready.
+        let hits: [SearchHit] = lock.withLock {
+            let vector = self.vector(for: text, code: code)
+            if code {
+                guard let codeSearcher else { return [] }
+                return codeSearcher.search(text, queryVector: vector, limit: 8, prefixLast: false).filter {
+                    FolderSelection.isSearched($0.path, folders: codeRoots, skipped: codeSkipped)
+                        && FileManager.default.fileExists(atPath: $0.path)
+                }
+            }
+            return searcher.search(text, queryVector: vector, limit: 8, prefixLast: false).filter {
+                FolderSelection.isSearched($0.path, folders: roots, skipped: skipped)
+                    && !types.contains(($0.path as NSString).pathExtension.lowercased())
+                    && FileManager.default.fileExists(atPath: $0.path)
+            }
+        }
+        // The passages to answer from: the best match of each file, cut to what fits the context beside the question.
+        var passages: [String] = []
+        var sources: [[String: Any]] = []
+        for hit in hits.prefix(6) {
+            let body = (try? (code ? codeSearcher : searcher)?.text(ofSegment: hit.segmentID)) ?? hit.excerpt ?? ""
+            let cut = body.prefix(1600)
+            guard !cut.isEmpty else { continue }
+            passages.append("[\(sources.count + 1)] \(hit.path)\n\(cut)")
+            sources.append(["path": hit.path, "kind": hit.kind.rawValue, "segment": hit.segmentID])
+        }
+
+        let chat: LlamaChat
+        do {
+            chat = try loadChat(tag)
+        } catch {
+            // Not downloaded yet: the shell offers its download (the panel asks `chat_model_state` too).
+            return ["ok": true, "missing_model": true, "error": String("\(error)".prefix(300))]
+        }
+        emit(["event": "ask_state", "tag": tag, "state": "generating"])
+        let system = "You are CornerDesk's assistant, answering from the person's own files. Answer in the language "
+            + "of the question. Use the excerpts when they hold the answer, and name the files you use by their path. "
+            + "When they don't hold it, say so plainly instead of guessing. Be brief: a few sentences, more only "
+            + "when the question asks for detail."
+        var question = text
+        if !passages.isEmpty {
+            question += "\n\nExcerpts from the person's files:\n\n" + passages.joined(separator: "\n\n")
+        }
+        let answer = try chat.ask(messages: [("system", system), ("user", question)], maxTokens: 900,
+                                  onToken: { piece in emit(["event": "ask_token", "tag": tag, "token": piece]) },
+                                  isCancelled: {
+            self.chatLock.lock()
+            defer { self.chatLock.unlock() }
+            return self.askStop
+        })
+        chatLock.lock()
+        let stopped = askStop
+        chatLock.unlock()
+        return ["ok": true, "answer": answer, "sources": sources, "stopped": stopped,
+                "ms": ["total": Int(Date().timeIntervalSince(started) * 1000)]]
+    }
+
+    /// The chat model, loaded once and kept (a reload of 2.5 GB costs seconds).
+    private func loadChat(_ tag: String) throws -> LlamaChat {
+        chatLock.lock()
+        let loaded = chatModel
+        chatLock.unlock()
+        if let loaded { return loaded }
+        emit(["event": "ask_state", "tag": tag, "state": "loading"])
+        let fresh = try LlamaChat.load(log: log)
+        chatLock.lock()
+        chatModel = fresh
+        chatLock.unlock()
+        return fresh
     }
 
     private func write(_ fields: [String: Any]) {

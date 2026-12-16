@@ -380,17 +380,27 @@ async fn fetch_attachments(route: &Route<'_>, dir: &Path, id: &str) -> Result<(u
         let attachment = proxy(route, "gmail", &base, "GET", &[], None).await?;
         // The answer comes as the attachment's body itself — {size, data} with the base64url inside
         // (or, for some shapes, the message's own body object). Composio keeps a big one to itself
-        // (it saves it to its sandbox and sends a truncated preview): those carry the wrapper and are
-        // counted rather than fetched again and again.
+        // (it saves the whole answer to its sandbox and sends a truncated preview): those are fetched
+        // piece by piece out of the sandbox instead of being given up on.
         let data = attachment.pointer("/data").and_then(Value::as_str)
             .or_else(|| attachment.pointer("/body/data").and_then(Value::as_str));
-        if attachment.get("results").is_some() || attachment.get("remote_file_info").is_some() || data.is_none() {
+        let bytes = if let Some(data) = data {
+            use base64::Engine;
+            base64::engine::general_purpose::URL_SAFE.decode(data.as_bytes()).unwrap_or_default()
+        } else if let Some(file) = attachment.pointer("/remote_file_info/file_path").and_then(Value::as_str) {
+            match sandbox_attachment(route, file, *size).await {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    too_big += 1;
+                    eprintln!("cornerdesk-shell: the {size}-byte attachment \"{filename}\" of {id} couldn't be fetched piece by piece: {error}");
+                    continue;
+                }
+            }
+        } else {
             too_big += 1;
             eprintln!("cornerdesk-shell: the {size}-byte attachment \"{filename}\" of {id} is too big to come through the proxy");
             continue;
-        }
-        use base64::Engine;
-        let bytes = base64::engine::general_purpose::URL_SAFE.decode(data.unwrap_or_default().as_bytes()).unwrap_or_default();
+        };
         if bytes.is_empty() {
             too_big += 1;
             continue;
@@ -399,6 +409,65 @@ async fn fetch_attachments(route: &Route<'_>, dir: &Path, id: &str) -> Result<(u
         written += 1;
     }
     Ok((written, too_big))
+}
+
+/// A call to any Composio tool, both routes: the MCP endpoint directly, or through the proxy (which
+/// forwards it with its own key). Used for the remote bash tool that reads the sandbox where a big
+/// answer was kept.
+async fn call_tool(route: &Route<'_>, name: &str, args: Value) -> Result<Value, String> {
+    match route {
+        Route::Direct(key) => call_mcp(key, name, args).await,
+        Route::Proxy { url, token } => call_proxy(url, token, json!({
+            "action": "tool", "toolkit": "gmail", "name": name, "arguments": args})).await,
+    }
+}
+
+/// One run of a Python line in Composio's sandbox, retried like any call. The bash tool answers with
+/// its stdout; anything else (a failed command, an unreachable sandbox) is an error.
+async fn sandbox_python(route: &Route<'_>, file: &str, tail: &str) -> Result<String, String> {
+    let program = format!(
+        "import json; d=json.load(open('{file}')); b=d['results'][0]['response']['data']['data']['data']; {tail}");
+    let command = format!("python3 -c \"{program}\"");
+    let mut attempt = 0;
+    loop {
+        match call_tool(route, "COMPOSIO_REMOTE_BASH_TOOL", json!({"command": command})).await {
+            Ok(data) => return Ok(data.pointer("/stdout").and_then(Value::as_str).unwrap_or_default().to_string()),
+            Err(error) if attempt < 2 => {
+                attempt += 1;
+                tokio::time::sleep(std::time::Duration::from_secs(3 * attempt as u64)).await;
+                let _ = error;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// The bytes of an attachment Composio kept in its sandbox, fetched in pieces: the whole answer is
+/// far too big to come through any one call, but the sandbox's bash tool reads the file the answer
+/// was saved to, and a slice of its base64 fits in one answer. The sandbox's stdout holds about
+/// 40k characters; 36,000 keeps every slice whole (a short slice would mean a cut, and is refused).
+async fn sandbox_attachment(route: &Route<'_>, file: &str, size: u64) -> Result<Vec<u8>, String> {
+    // Gmail never carries an attachment beyond its message limit; anything claiming more than that
+    // isn't worth a thousand calls.
+    if size > 25_000_000 {
+        return Err("bigger than Gmail itself".to_string());
+    }
+    let total: usize = sandbox_python(route, file, "print(len(b))").await?
+        .trim().parse().map_err(|error| format!("the sandbox answer isn't readable: {error}"))?;
+    const CHUNK: usize = 36_000;
+    let mut text = String::new();
+    let mut start = 0;
+    while start < total {
+        let end = (start + CHUNK).min(total);
+        let piece = sandbox_python(route, file, &format!("print(b[{start}:{end}])")).await?.trim_end().to_string();
+        if piece.len() != end - start {
+            return Err(format!("the sandbox cut the slice at {start}"));
+        }
+        text.push_str(&piece);
+        start = end;
+    }
+    use base64::Engine;
+    Ok(base64::engine::general_purpose::URL_SAFE.decode(text.as_bytes()).unwrap_or_default())
 }
 
 /// The attachment parts of a MIME tree: parts that carry a filename and an attachment id (inline

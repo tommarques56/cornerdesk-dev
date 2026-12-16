@@ -102,6 +102,12 @@ Deno.serve(async (request) => {
         });
         return json({ ok: true, data }, cors);
       }
+      case "tool": {
+        // Any other Composio tool (the remote bash/workbench tools that read the sandbox where a
+        // big answer was kept). The app names the tool and its arguments.
+        const data = await mcp(String(body.name ?? ""), (body.arguments as Record<string, unknown>) ?? {});
+        return json({ ok: true, data }, cors);
+      }
       default:
         return json({ ok: false, error: `unknown action ${body.action}` }, cors);
     }
