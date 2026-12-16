@@ -432,6 +432,7 @@ const PROVIDERS = [["gmail", "Gmail"], ["notion", "Notion"], ["drive", "Drive"]]
 let composioAccounts = [];
 let composioCounts = null;     // documents on disk per provider
 let syncingProvider = null;    // the provider a Sync is reading right now
+let syncProgress = {};         // provider → {step, total}, live while a sync reads the provider
 
 /// The connections in the Composio account, and how many documents each connector holds.
 async function loadComposioData() {
@@ -468,11 +469,31 @@ function renderConnectors() {
       account?.who,
       count != null ? `${count.toLocaleString()} ${count === 1 ? "document" : "documents"} on this computer` : null,
     ].filter(Boolean).join(" · ")));
+    const progress = progressLine(slug);
+    if (progress) text.append(progress);
     const side = connectorSide(slug, account);
     row.append(text, side);
     cards.append(row);
   }
 }
+
+/// The live count while a sync reads: "Reading… 12 / 201", or nothing when idle.
+function progressLine(slug) {
+  const progress = syncProgress[slug];
+  if (!progress) return null;
+  return element("div", "states", progress.total
+    ? `Reading… ${progress.step.toLocaleString()} / ${progress.total.toLocaleString()}`
+    : "Reading…");
+}
+
+/// The sync's own events: each message read updates the connector's row; the finish clears it,
+/// whatever the sync ended in.
+tauri.event.listen("connector-progress", ({ payload }) => {
+  if (payload.finished) delete syncProgress[payload.provider];
+  else syncProgress[payload.provider] = payload;
+  renderConnectors();
+  renderConnectorRows();
+});
 
 /// The buttons beside a connector: Sync + Disconnect when it's connected, Connect otherwise.
 function connectorSide(slug, account) {
@@ -514,6 +535,8 @@ function renderConnectorRows() {
         ? `${count.toLocaleString()} ${count === 1 ? "document" : "documents"} indexed`
         : "nothing indexed yet"));
     }
+    const progress = progressLine(slug);
+    if (progress) text.append(progress);
     const side = connectorSide(slug, account);
     row.append(text, side);
     rows.append(row);

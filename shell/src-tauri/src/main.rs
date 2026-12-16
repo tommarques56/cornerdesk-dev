@@ -1385,15 +1385,20 @@ async fn sync_provider(app: &AppHandle, shell: &State<'_, Arc<Shell>>, provider:
     // Earlier syncs wrote flat files beside the index; they move into the provider's folder so each
     // connector counts its own content.
     move_old_connector_files(&root, provider);
+    let _ = app.emit("connector-progress", json!({"provider": provider, "step": 0, "total": 0}));
     let done = |step: usize, total: usize| {
         set_status(app, &format!("Reading {provider}: {step} of {total} messages…"));
+        let _ = app.emit("connector-progress", json!({"provider": provider, "step": step, "total": total}));
     };
-    let written = match provider {
-        "gmail" => composio::sync_gmail(&route_for(&settings), &out, |step, total| done(step, total)).await?,
-        "notion" => composio::sync_notion(&route_for(&settings), &out).await?,
-        "drive" => composio::sync_drive(&route_for(&settings), &out).await?,
+    let result = match provider {
+        "gmail" => composio::sync_gmail(&route_for(&settings), &out, |step, total| done(step, total)).await,
+        "notion" => composio::sync_notion(&route_for(&settings), &out).await,
+        "drive" => composio::sync_drive(&route_for(&settings), &out).await,
         _ => return Err(format!("{provider} isn't ready yet")),
     };
+    // Told whatever happened, so a row never stays stuck on "Reading…".
+    let _ = app.emit("connector-progress", json!({"provider": provider, "finished": true}));
+    let written = result?;
     {
         let mut settings = shell.settings.lock().unwrap();
         if !settings.folders.iter().any(|folder| Path::new(folder) == out)
