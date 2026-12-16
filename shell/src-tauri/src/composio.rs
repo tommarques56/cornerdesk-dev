@@ -445,7 +445,8 @@ async fn sandbox_python(route: &Route<'_>, file: &str, tail: &str) -> Result<Str
 /// The bytes of an attachment Composio kept in its sandbox, fetched in pieces: the whole answer is
 /// far too big to come through any one call, but the sandbox's bash tool reads the file the answer
 /// was saved to, and a slice of its base64 fits in one answer. The sandbox's stdout holds about
-/// 40k characters; 36,000 keeps every slice whole (a short slice would mean a cut, and is refused).
+/// 40k characters; 24,000 keeps every slice well clear of that mark (a short slice would mean a
+/// cut, and is refused — bigger slices did get cut once, smaller ones don't).
 async fn sandbox_attachment(route: &Route<'_>, file: &str, size: u64) -> Result<Vec<u8>, String> {
     // Gmail never carries an attachment beyond its message limit; anything claiming more than that
     // isn't worth a thousand calls.
@@ -454,7 +455,7 @@ async fn sandbox_attachment(route: &Route<'_>, file: &str, size: u64) -> Result<
     }
     let total: usize = sandbox_python(route, file, "print(len(b))").await?
         .trim().parse().map_err(|error| format!("the sandbox answer isn't readable: {error}"))?;
-    const CHUNK: usize = 36_000;
+    const CHUNK: usize = 24_000;
     let mut text = String::new();
     let mut start = 0;
     while start < total {
