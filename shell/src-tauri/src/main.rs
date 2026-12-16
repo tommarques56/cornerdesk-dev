@@ -1248,7 +1248,7 @@ fn settings_info(app: AppHandle, shell: State<'_, Arc<Shell>>) -> Value {
             "editors": editors::installed().iter().map(|(editor, _)| json!({"id": editor.id, "name": editor.name}))
                 .collect::<Vec<_>>(),
         },
-        "composio": {"key": settings.composio_key},
+        "composio": {"key": settings.composio_key, "proxy": settings.composio_proxy},
         "state": shell.snapshot(),
         "updateChecks": !settings.update_checks_off,
         "installsUpdates": updates::installs_itself(),
@@ -1309,46 +1309,64 @@ async fn composio_save(shell: State<'_, Arc<Shell>>, key: String) -> Result<(), 
     settings.save(&shell.settings_path).map_err(|error| error.to_string())
 }
 
+/// The route the connectors take: the proxy when one is configured (the key stays server-side and this
+/// install is known by its own token), Composio directly otherwise.
+fn route_for(settings: &Settings) -> composio::Route<'_> {
+    if !settings.composio_proxy.is_empty() {
+        composio::Route::Proxy { url: &settings.composio_proxy, token: &settings.composio_user_token }
+    } else {
+        composio::Route::Direct(&settings.composio_key)
+    }
+}
+
+/// A proxy install is known by its own token, made on first use.
+fn ensure_token(shell: &State<'_, Arc<Shell>>) -> Result<(), String> {
+    let mut settings = shell.settings.lock().unwrap();
+    if !settings.composio_proxy.is_empty() && settings.composio_user_token.is_empty() {
+        settings.composio_user_token = uuid::Uuid::new_v4().to_string();
+        settings.save(&shell.settings_path).map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
 /// The connections in the Composio account behind the key.
 #[tauri::command]
 async fn composio_accounts(shell: State<'_, Arc<Shell>>) -> Result<Vec<Value>, String> {
-    let key = shell.settings.lock().unwrap().composio_key.clone();
-    if key.is_empty() {
+    ensure_token(&shell)?;
+    let settings = shell.settings.lock().unwrap().clone();
+    if settings.composio_key.is_empty() && settings.composio_proxy.is_empty() {
         return Err("the Composio key isn't set yet".into());
     }
-    composio::accounts(&key).await
+    composio::accounts(&route_for(&settings)).await
 }
 
 /// Settings → Connectors, Connect: starts a sign-in for this provider and opens it in the browser. The person then
 /// signs in with their own account; the link expires after ten minutes.
 #[tauri::command]
 async fn composio_connect(shell: State<'_, Arc<Shell>>, provider: String) -> Result<String, String> {
-    let key = shell.settings.lock().unwrap().composio_key.clone();
-    if key.is_empty() {
+    ensure_token(&shell)?;
+    let settings = shell.settings.lock().unwrap().clone();
+    if settings.composio_key.is_empty() && settings.composio_proxy.is_empty() {
         return Err("the Composio key isn't set yet".into());
     }
-    let url = composio::connect(&key, &provider).await?;
+    let url = composio::connect(&route_for(&settings), &provider).await?;
     open_browser(&url);
     Ok(url)
 }
 
 #[tauri::command]
 async fn composio_disconnect(shell: State<'_, Arc<Shell>>, toolkit: String, id: String) -> Result<(), String> {
-    let key = shell.settings.lock().unwrap().composio_key.clone();
-    if key.is_empty() {
-        return Err("the Composio key isn't set yet".into());
-    }
-    composio::disconnect(&key, &toolkit, &id).await
+    ensure_token(&shell)?;
+    let settings = shell.settings.lock().unwrap().clone();
+    composio::disconnect(&route_for(&settings), &toolkit, &id).await
 }
 
 /// Settings → Connectors, Sync: reads the provider's content through the connection and indexes it like any folder.
 #[tauri::command]
 async fn composio_sync(app: AppHandle, shell: State<'_, Arc<Shell>>, provider: String) -> Result<usize, String> {
+    ensure_token(&shell)?;
     let settings = shell.settings.lock().unwrap().clone();
-    if settings.composio_key.is_empty() {
-        return Err("the Composio key isn't set yet".into());
-    }
-    let active = composio::accounts(&settings.composio_key).await?
+    let active = composio::accounts(&route_for(&settings)).await?
         .iter().any(|account| account.get("toolkit").and_then(Value::as_str).is_some_and(|toolkit| toolkit.eq_ignore_ascii_case(&provider))
             && account.get("status").and_then(Value::as_str).is_some_and(|status| status.eq_ignore_ascii_case("active")));
     if !active {
@@ -1356,8 +1374,8 @@ async fn composio_sync(app: AppHandle, shell: State<'_, Arc<Shell>>, provider: S
     }
     let out = connectors_folder(&shell);
     let written = match provider.to_ascii_lowercase().as_str() {
-        "gmail" => composio::sync_gmail(&settings.composio_key, &out).await?,
-        "notion" => composio::sync_notion(&settings.composio_key, &out).await?,
+        "gmail" => composio::sync_gmail(&route_for(&settings), &out).await?,
+        "notion" => composio::sync_notion(&route_for(&settings), &out).await?,
         _ => return Err(format!("{provider} isn't ready yet")),
     };
     {

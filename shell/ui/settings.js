@@ -504,7 +504,7 @@ async function syncProvider(slug) {
 
 /// The tab's contents: the connections in the Composio account, or the API's own complaint.
 async function loadComposio() {
-  if (!info.composio?.key) {
+  if (!info.composio?.key && !info.composio?.proxy) {
     composioAccounts = [];
     renderConnectors();
     message("Put the Composio key first (dashboard.composio.dev → Settings → Sessions & API Key), then reopen this tab.");

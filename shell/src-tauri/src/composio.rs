@@ -1,17 +1,27 @@
-//! Composio (Settings → Connectors): Gmail and Notion brought into the search. The API key (a consumer key,
-//! `ck_…`) stays in settings.json on this computer and speaks to Composio's MCP endpoint at
-//! `connect.composio.dev/mcp` with the `x-consumer-api-key` header: `COMPOSIO_MANAGE_CONNECTIONS` adds, lists and
-//! removes connections, `COMPOSIO_PROXY_EXECUTE` calls Gmail's or Notion's API as the connected account (Composio
-//! injects the credentials, they never pass through this code). What comes back is written as plain-text files
-//! under the connectors folder, which the indexer reads like any other folder.
+//! Composio (Settings → Connectors): Gmail and Notion brought into the search. Two routes:
+//! `Direct` speaks to Composio's MCP endpoint (connect.composio.dev/mcp) with the person's consumer
+//! key (`ck_…`); `Proxy` speaks to a small Supabase function that keeps the key server-side and
+//! identifies each install by its own user token. Either way, `COMPOSIO_MANAGE_CONNECTIONS` adds,
+//! lists and removes connections and `COMPOSIO_PROXY_EXECUTE` calls Gmail's or Notion's API as the
+//! connected account (Composio injects the credentials, they never pass through this code). What
+//! comes back is written as plain-text files under the connectors folder, which the indexer reads
+//! like any other folder.
 
 use serde_json::{json, Value};
 use std::path::Path;
 
 const MCP: &str = "https://connect.composio.dev/mcp";
 
-/// One MCP tools/call; the tool's JSON answer comes back as its "data".
-async fn call(key: &str, tool: &str, args: Value) -> Result<Value, String> {
+/// How the app reaches Composio.
+pub enum Route<'a> {
+    /// The MCP endpoint, with the person's key.
+    Direct(&'a str),
+    /// The local (or remote) proxy, with this install's token.
+    Proxy { url: &'a str, token: &'a str },
+}
+
+/// The MCP endpoint, as a server-sent events stream of JSON-RPC answers.
+async fn call_mcp(key: &str, tool: &str, args: Value) -> Result<Value, String> {
     let response = reqwest::Client::new()
         .post(MCP)
         .header("x-consumer-api-key", key)
@@ -20,7 +30,6 @@ async fn call(key: &str, tool: &str, args: Value) -> Result<Value, String> {
         .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}}))
         .send().await.map_err(|error| format!("Composio can't be reached: {error}"))?;
     let text = response.text().await.unwrap_or_default();
-    // The answer arrives as a server-sent events stream; a "data:" line carries the JSON-RPC answer.
     let line = text.lines().rev().find(|line| line.starts_with("data: "))
         .ok_or_else(|| format!("Composio didn't answer: {}", first(&text)))?;
     let rpc: Value = serde_json::from_str(line.trim_start_matches("data: "))
@@ -37,20 +46,39 @@ async fn call(key: &str, tool: &str, args: Value) -> Result<Value, String> {
     Ok(inner.get("data").cloned().unwrap_or(inner))
 }
 
+/// The proxy function, which hides the key and knows which account belongs to this install.
+async fn call_proxy(url: &str, token: &str, args: Value) -> Result<Value, String> {
+    let response = reqwest::Client::new()
+        .post(url)
+        .header("x-user-token", token)
+        .header("Content-Type", "application/json")
+        .json(&args)
+        .send().await.map_err(|error| format!("the Composio proxy can't be reached: {error}"))?;
+    let value: Value = response.json().await.map_err(|error| format!("the proxy's answer isn't readable: {error}"))?;
+    if value.get("ok").and_then(Value::as_bool) != Some(true) {
+        return Err(value.get("error").and_then(Value::as_str).unwrap_or("the proxy refused the call").to_string());
+    }
+    Ok(value.get("data").cloned().unwrap_or(Value::Null))
+}
+
 /// The start of an answer, for errors.
 fn first(text: &str) -> String {
     text.chars().take(200).collect()
 }
 
 /// The connections per toolkit: toolkit, id, status and the email or name behind them.
-pub async fn accounts(key: &str) -> Result<Vec<Value>, String> {
-    let data = call(key, "COMPOSIO_MANAGE_CONNECTIONS", json!({"toolkits": [
-        {"name": "gmail", "action": "list"},
-        {"name": "notion", "action": "list"},
-    ]})).await?;
+pub async fn accounts(route: &Route<'_>) -> Result<Vec<Value>, String> {
     let mut out = Vec::new();
     for toolkit in ["gmail", "notion"] {
-        let Some(results) = data.pointer(&format!("/results/{toolkit}")) else { continue };
+        let results = match route {
+            Route::Direct(key) => {
+                let data = call_mcp(key, "COMPOSIO_MANAGE_CONNECTIONS", json!({"toolkits": [
+                    {"name": toolkit, "action": "list"},
+                ]})).await?;
+                data.pointer(&format!("/results/{toolkit}")).cloned().unwrap_or(Value::Null)
+            }
+            Route::Proxy { url, token } => call_proxy(url, token, json!({"action": "list", "toolkit": toolkit})).await?,
+        };
         for account in results.pointer("/accounts").and_then(Value::as_array).cloned().unwrap_or_default() {
             out.push(json!({
                 "toolkit": toolkit,
@@ -66,32 +94,57 @@ pub async fn accounts(key: &str) -> Result<Vec<Value>, String> {
 }
 
 /// Starts a connection and returns the URL the person signs in at (it expires after ten minutes).
-pub async fn connect(key: &str, toolkit: &str) -> Result<String, String> {
-    let data = call(key, "COMPOSIO_MANAGE_CONNECTIONS", json!({"toolkits": [
-        {"name": toolkit, "action": "add"},
-    ]})).await?;
-    data.pointer(&format!("/results/{toolkit}/redirect_url")).and_then(Value::as_str)
-        .map(str::to_string)
-        .ok_or_else(|| "Composio didn't return a sign-in link".to_string())
+pub async fn connect(route: &Route<'_>, toolkit: &str) -> Result<String, String> {
+    let link = match route {
+        Route::Direct(key) => {
+            let data = call_mcp(key, "COMPOSIO_MANAGE_CONNECTIONS", json!({"toolkits": [
+                {"name": toolkit, "action": "add"},
+            ]})).await?;
+            data.pointer(&format!("/results/{toolkit}/redirect_url")).and_then(Value::as_str).map(str::to_string)
+        }
+        Route::Proxy { url, token } => {
+            let data = call_proxy(url, token, json!({"action": "connect", "toolkit": toolkit})).await?;
+            data.get("redirect_url").and_then(Value::as_str).map(str::to_string)
+        }
+    };
+    link.ok_or_else(|| "Composio didn't return a sign-in link".to_string())
 }
 
-pub async fn disconnect(key: &str, toolkit: &str, account_id: &str) -> Result<(), String> {
-    call(key, "COMPOSIO_MANAGE_CONNECTIONS", json!({"toolkits": [
-        {"name": toolkit, "action": "remove", "account_id": account_id},
-    ]})).await?;
-    Ok(())
+pub async fn disconnect(route: &Route<'_>, toolkit: &str, account_id: &str) -> Result<(), String> {
+    match route {
+        Route::Direct(key) => {
+            call_mcp(key, "COMPOSIO_MANAGE_CONNECTIONS", json!({"toolkits": [
+                {"name": toolkit, "action": "remove", "account_id": account_id},
+            ]})).await?;
+            Ok(())
+        }
+        Route::Proxy { url, token } => {
+            call_proxy(url, token, json!({"action": "disconnect", "toolkit": toolkit})).await?;
+            Ok(())
+        }
+    }
 }
 
 /// A request through a connection (Composio injects the credentials); the upstream answer comes back as JSON.
-async fn proxy(key: &str, toolkit: &str, endpoint: &str, method: &str, headers: &[(&str, &str)], body: Option<Value>) -> Result<Value, String> {
-    let data = call(key, "COMPOSIO_PROXY_EXECUTE", json!({
-        "toolkit_slug": toolkit,
-        "endpoint": endpoint,
-        "method": method,
-        "body": body,
-        "parameters": headers.iter().map(|(name, value)| json!({"name": name, "value": value, "type": "header"}))
-            .collect::<Vec<_>>(),
-    })).await?;
+async fn proxy(route: &Route<'_>, toolkit: &str, endpoint: &str, method: &str, headers: &[(&str, &str)], body: Option<Value>) -> Result<Value, String> {
+    let parameters: Vec<Value> = headers.iter().map(|(name, value)| json!({"name": name, "value": value, "type": "header"})).collect();
+    let data = match route {
+        Route::Direct(key) => call_mcp(key, "COMPOSIO_PROXY_EXECUTE", json!({
+            "toolkit_slug": toolkit,
+            "endpoint": endpoint,
+            "method": method,
+            "body": body,
+            "parameters": parameters,
+        })).await?,
+        Route::Proxy { url, token } => call_proxy(url, token, json!({
+            "action": "proxy",
+            "toolkit": toolkit,
+            "endpoint": endpoint,
+            "method": method,
+            "body": body,
+            "parameters": parameters,
+        })).await?,
+    };
     let upstream = data.get("data").cloned().unwrap_or(data);
     Ok(match upstream {
         Value::String(text) => serde_json::from_str(&text).unwrap_or(Value::String(text)),
@@ -100,14 +153,14 @@ async fn proxy(key: &str, toolkit: &str, endpoint: &str, method: &str, headers: 
 }
 
 /// Gmail's newest messages, as text files under `out`.
-pub async fn sync_gmail(key: &str, out: &Path) -> Result<usize, String> {
+pub async fn sync_gmail(route: &Route<'_>, out: &Path) -> Result<usize, String> {
     std::fs::create_dir_all(out).map_err(|error| error.to_string())?;
-    let list = proxy(key, "gmail", "https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=25",
+    let list = proxy(route, "gmail", "https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=25",
         "GET", &[], None).await?;
     let ids = list.pointer("/messages").and_then(Value::as_array).cloned().unwrap_or_default();
     let mut written = 0;
     for id in ids.iter().filter_map(|message| message.get("id").and_then(Value::as_str)) {
-        let message = proxy(key, "gmail",
+        let message = proxy(route, "gmail",
             &format!("https://gmail.googleapis.com/gmail/v1/users/me/messages/{id}?format=full"), "GET", &[], None).await?;
         let payload = &message["payload"];
         let header = |name: &str| -> String {
@@ -134,17 +187,17 @@ pub async fn sync_gmail(key: &str, out: &Path) -> Result<usize, String> {
 }
 
 /// Notion pages the connection can see, as text files under `out`.
-pub async fn sync_notion(key: &str, out: &Path) -> Result<usize, String> {
+pub async fn sync_notion(route: &Route<'_>, out: &Path) -> Result<usize, String> {
     std::fs::create_dir_all(out).map_err(|error| error.to_string())?;
     const VERSION: (&str, &str) = ("Notion-Version", "2022-06-28");
-    let search = proxy(key, "notion", "https://api.notion.com/v1/search", "POST", &[VERSION],
+    let search = proxy(route, "notion", "https://api.notion.com/v1/search", "POST", &[VERSION],
         Some(json!({"page_size": 25}))).await?;
     let pages = search.pointer("/results").and_then(Value::as_array).cloned().unwrap_or_default();
     let mut written = 0;
     for page in pages.iter().filter(|page| page.get("object").and_then(Value::as_str) == Some("page")) {
         let Some(id) = page.get("id").and_then(Value::as_str) else { continue };
         let title = title_of(page).unwrap_or_else(|| "page".to_string());
-        let blocks = proxy(key, "notion", &format!("https://api.notion.com/v1/blocks/{id}/page_size?page_size=100"),
+        let blocks = proxy(route, "notion", &format!("https://api.notion.com/v1/blocks/{id}/page_size?page_size=100"),
             "GET", &[VERSION], None).await?;
         let mut lines = vec![format!("# {title}")];
         for block in blocks.pointer("/results").and_then(Value::as_array).cloned().unwrap_or_default() {

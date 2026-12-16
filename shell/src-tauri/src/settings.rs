@@ -44,6 +44,10 @@ pub struct Settings {
     pub update_checked: u64,
     /// Composio (Settings → Connectors): the consumer API key (`ck_…`), kept on this computer.
     pub composio_key: String,
+    /// When set, the connectors go through this proxy function instead of Composio directly: the key stays
+    /// server-side and this install is known by its own token (`composio_user_token`).
+    pub composio_proxy: String,
+    pub composio_user_token: String,
 }
 
 /// The window's size inside its frame (logical pixels), where it was (physical; Wayland doesn't tell), and whether it
