@@ -272,6 +272,162 @@ pub async fn sync_gmail(route: &Route<'_>, out: &Path, since: Option<&str>, mut 
     Ok((written, failed))
 }
 
+/// The attachments the messages hold, written under `out/attachments/<message-id>/` so the indexer
+/// reads them like any other file. Only the messages that hold attachments are listed (`has:
+/// attachment`), and each is asked for in a slim shape (filenames, sizes, attachment ids) that always
+/// comes back inline. What Composio can answer whole comes down as a file; a big attachment is saved
+/// to Composio's own sandbox and its answer comes back truncated — those are counted as too big
+/// rather than fetched again and again. `since` works as in sync_gmail. Returns (written, too_big).
+pub async fn sync_gmail_attachments(route: &Route<'_>, out: &Path, since: Option<&str>, mut done: impl FnMut(usize, usize)) -> Result<(usize, usize), String> {
+    let dir = out.join("attachments");
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    let mut query = String::from("has%3Aattachment");
+    if let Some(since) = since {
+        query.push_str(&format!("+after%3A{since}"));
+    }
+    let mut ids: Vec<String> = Vec::new();
+    let mut page: Option<String> = None;
+    loop {
+        let mut endpoint = String::from("https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=500&fields=nextPageToken%2Cmessages%28id%29");
+        endpoint.push_str(&format!("&q={query}"));
+        if let Some(token) = &page {
+            endpoint.push_str(&format!("&pageToken={token}"));
+        }
+        let list = proxy(route, "gmail", &endpoint, "GET", &[], None).await?;
+        for message in list.pointer("/messages").and_then(Value::as_array).cloned().unwrap_or_default() {
+            if let Some(id) = message.get("id").and_then(Value::as_str) {
+                ids.push(id.to_string());
+            }
+        }
+        page = list.pointer("/nextPageToken").and_then(Value::as_str).map(str::to_string);
+        if page.is_none() {
+            break;
+        }
+    }
+    let total = ids.len();
+    eprintln!("cornerdesk-shell: gmail listed {total} messages holding attachments");
+    let mut written = 0;
+    let mut too_big = 0;
+    let mut step = 0;
+    // Eight at a time: attachment answers are far bigger than message text, and the retry keeps a
+    // refused one in line instead of counting it lost.
+    let dir_ref = &dir;
+    let fetches: Vec<_> = ids.iter().map(|id| {
+        let id = id.clone();
+        async move {
+            let mut attempt = 0;
+            loop {
+                match fetch_attachments(route, dir_ref, &id).await {
+                    answer @ Ok(_) => return answer,
+                    Err(error) if attempt < 2 => {
+                        attempt += 1;
+                        tokio::time::sleep(std::time::Duration::from_secs(3 * attempt as u64)).await;
+                        let _ = error;
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+    }).collect();
+    let mut answers = futures::stream::iter(fetches).buffer_unordered(8);
+    while let Some(answer) = answers.next().await {
+        step += 1;
+        match answer {
+            Ok((w, big)) => { written += w; too_big += big; }
+            Err(error) => eprintln!("cornerdesk-shell: a message's attachments couldn't be read: {error}"),
+        }
+        if step % 10 == 0 {
+            eprintln!("cornerdesk-shell: gmail attachments, {step} of {total}");
+            done(step, total);
+        }
+    }
+    done(step, total);
+    eprintln!("cornerdesk-shell: gmail attachments done — {written} written, {too_big} too big for the proxy");
+    Ok((written, too_big))
+}
+
+/// One message's attachments. The slim shape asks for only what the attachments need, small enough to
+/// always arrive inline (a whole message with its bodies can be far too big for Composio's answer
+/// limit). Returns (written, too_big).
+async fn fetch_attachments(route: &Route<'_>, dir: &Path, id: &str) -> Result<(usize, usize), String> {
+    let endpoint = format!("https://gmail.googleapis.com/gmail/v1/users/me/messages/{id}?format=full&fields=payload%28parts%28filename%2CmimeType%2Cbody%28size%2CattachmentId%29%29%29%2CinternalDate");
+    let message = proxy(route, "gmail", &endpoint, "GET", &[], None).await?;
+    let mut parts: Vec<(String, String, u64)> = Vec::new();
+    collect_attachments(&message["payload"], &mut parts);
+    if parts.is_empty() {
+        return Ok((0, 0));
+    }
+    let folder = dir.join(id);
+    std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+    let mut written = 0;
+    let mut too_big = 0;
+    // The name each file of this message gets, so two attachments called the same thing in one
+    // message don't overwrite each other (and a re-run finds them already there).
+    let mut used: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for (filename, attachment_id, size) in &parts {
+        let mut target = folder.join(safe_name(filename));
+        let counter = used.entry(target.file_name().unwrap_or_default().to_string_lossy().to_string()).or_insert(1);
+        if *counter > 1 {
+            let stem = target.file_stem().and_then(|stem| stem.to_str()).unwrap_or("attachment");
+            let extension = target.extension().and_then(|extension| extension.to_str()).map(|extension| format!(".{extension}")).unwrap_or_default();
+            target = folder.join(format!("{stem}-{counter}{extension}"));
+        }
+        *counter += 1;
+        if target.exists() {
+            continue;   // down from an earlier pass
+        }
+        let base = format!("https://gmail.googleapis.com/gmail/v1/users/me/messages/{id}/attachments/{attachment_id}");
+        let attachment = proxy(route, "gmail", &base, "GET", &[], None).await?;
+        // The answer comes as the attachment's body itself — {size, data} with the base64url inside
+        // (or, for some shapes, the message's own body object). Composio keeps a big one to itself
+        // (it saves it to its sandbox and sends a truncated preview): those carry the wrapper and are
+        // counted rather than fetched again and again.
+        let data = attachment.pointer("/data").and_then(Value::as_str)
+            .or_else(|| attachment.pointer("/body/data").and_then(Value::as_str));
+        if attachment.get("results").is_some() || attachment.get("remote_file_info").is_some() || data.is_none() {
+            too_big += 1;
+            eprintln!("cornerdesk-shell: the {size}-byte attachment \"{filename}\" of {id} is too big to come through the proxy");
+            continue;
+        }
+        use base64::Engine;
+        let bytes = base64::engine::general_purpose::URL_SAFE.decode(data.unwrap_or_default().as_bytes()).unwrap_or_default();
+        if bytes.is_empty() {
+            too_big += 1;
+            continue;
+        }
+        std::fs::write(&target, &bytes).map_err(|error| error.to_string())?;
+        written += 1;
+    }
+    Ok((written, too_big))
+}
+
+/// The attachment parts of a MIME tree: parts that carry a filename and an attachment id (inline
+/// images in the body have no filename and are left out).
+fn collect_attachments(part: &Value, found: &mut Vec<(String, String, u64)>) {
+    let filename = part.pointer("/filename").and_then(Value::as_str).unwrap_or_default();
+    let attachment_id = part.pointer("/body/attachmentId").and_then(Value::as_str).unwrap_or_default();
+    let size = part.pointer("/body/size").and_then(Value::as_u64).unwrap_or(0);
+    if !filename.is_empty() && !attachment_id.is_empty() && size > 0 {
+        found.push((filename.to_string(), attachment_id.to_string(), size));
+    }
+    if let Some(children) = part.get("parts").and_then(Value::as_array) {
+        for child in children {
+            collect_attachments(child, found);
+        }
+    }
+}
+
+/// A file name that stays inside its folder: nothing that could climb out, nothing empty.
+fn safe_name(name: &str) -> String {
+    let mut safe: String = name.chars()
+        .map(|character| if character.is_alphanumeric() || character == ' ' || character == '-' || character == '_' || character == '.' { character } else { '_' })
+        .collect();
+    if safe.is_empty() || safe.trim_matches('.') .is_empty() {
+        safe = "attachment".to_string();
+    }
+    safe
+}
+
 /// One message, written as a text file. Ok((false, _)) when there's nothing to write: it's already on
 /// disk from an earlier sync, or the message holds no text (an image, an empty draft). The date that
 /// comes back with it (epoch ms, Gmail's `internalDate`) lets the sync report how far back it has read.

@@ -1433,7 +1433,28 @@ async fn sync_provider(app: &AppHandle, shell: &State<'_, Arc<Shell>>, provider:
             if let Some(date) = &oldest_seen {
                 let _ = std::fs::write(root.join("gmail-oldest.txt"), date);
             }
-            result.map(|(written, _)| written)
+            // The attachments of the messages, whatever the text read ended in: what Composio can
+            // answer whole comes down under the provider's folder, the too-big ones are counted. The
+            // attachments keep their own date marker, so after the first whole pass only new ones are
+            // fetched — even while the text read still retries its few unreadable messages.
+            let att_since_file = root.join("gmail-attachments-last.txt");
+            let att_since = std::fs::read_to_string(&att_since_file).ok()
+                .map(|text| text.trim().to_string()).filter(|text| !text.is_empty());
+            let att_result = composio::sync_gmail_attachments(&route_for(&settings), &out, att_since.as_deref(), |step, total| {
+                set_status(app, &format!("Reading {provider}: attachments {step} of {total}…"));
+                let _ = app.emit("connector-progress", json!({"provider": provider, "step": step, "total": total}));
+            }).await;
+            if att_result.is_ok() {
+                let _ = std::fs::write(&att_since_file, today_date());
+            }
+            let answer = match result {
+                Ok((written, _)) => match att_result {
+                    Ok((attachments, _)) => Ok(written + attachments),
+                    Err(error) => { eprintln!("cornerdesk-shell: gmail attachments: {error}"); Ok(written) }
+                },
+                Err(error) => Err(error),
+            };
+            answer
         }
         "notion" => composio::sync_notion(&route_for(&settings), &out).await,
         "drive" => composio::sync_drive(&route_for(&settings), &out).await,
@@ -1508,7 +1529,16 @@ fn composio_counts(shell: State<'_, Arc<Shell>>) -> Value {
     };
     let oldest = std::fs::read_to_string(root.join("gmail-oldest.txt")).ok()
         .map(|text| text.trim().to_string()).filter(|text| !text.is_empty());
-    json!({"gmail": count("gmail"), "notion": count("notion"), "drive": count("drive"), "gmail_oldest": oldest})
+    // The attachments live in a subfolder of the provider's, counted however deep they sit.
+    fn count_files(path: &Path) -> u64 {
+        let Ok(entries) = std::fs::read_dir(path) else { return 0 };
+        entries.flatten().map(|entry| {
+            let path = entry.path();
+            if path.is_dir() { count_files(&path) } else { 1 }
+        }).sum()
+    }
+    json!({"gmail": count("gmail"), "notion": count("notion"), "drive": count("drive"),
+           "gmail_attachments": count_files(&root.join("gmail").join("attachments")), "gmail_oldest": oldest})
 }
 
 /// Connectors are checked like folders: every fifteen minutes each connected provider is read again

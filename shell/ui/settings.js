@@ -468,6 +468,7 @@ function renderConnectors() {
       account ? (account.status === "active" ? "connected" : "waiting for sign-in") : "not connected",
       account?.who,
       count != null ? `${count.toLocaleString()} ${count === 1 ? "document" : "documents"} on this computer` : null,
+      slug === "gmail" && composioCounts?.gmail_attachments ? `${composioCounts.gmail_attachments.toLocaleString()} attachments` : null,
     ].filter(Boolean).join(" · ")));
     const progress = progressLine(slug);
     if (progress) text.append(progress);
@@ -538,6 +539,8 @@ function renderConnectorRows() {
     if (count != null) {
       text.append(element("div", "counts", count
         ? `${count.toLocaleString()} ${count === 1 ? "document" : "documents"} indexed`
+          + (slug === "gmail" && composioCounts?.gmail_attachments
+            ? ` · ${composioCounts.gmail_attachments.toLocaleString()} attachments` : "")
         : "nothing indexed yet"));
     }
     const progress = progressLine(slug);
