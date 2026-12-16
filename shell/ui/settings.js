@@ -574,10 +574,17 @@ async function connectProvider(slug) {
     message(`Opening the sign-in page for ${slug}… Sign in there, then come back: the row turns "connected" by itself.`);
     const url = await invoke("composio_connect", { provider: slug });
     message(`Sign in in the browser (${url}), then come back — the connector picks itself up within a minute.`);
-    // The sign-in happens outside the app: the rows ask again shortly after, so a finished link shows up.
-    setTimeout(() => {
-      loadComposioData().then(() => { renderConnectors(); renderConnectorRows(); });
-    }, 45000);
+    // The sign-in happens outside the app: the row asks Composio every ten seconds and turns
+    // "connected" the moment the link is finished (up to five minutes, then it gives up quietly).
+    let tries = 0;
+    const watch = setInterval(async () => {
+      tries += 1;
+      await loadComposioData();
+      renderConnectors();
+      renderConnectorRows();
+      const account = composioAccounts.find((item) => (item.toolkit || "").toLowerCase() === slug);
+      if (account?.status === "active" || tries >= 30) clearInterval(watch);
+    }, 10000);
   } catch (error) {
     fail(error);
   }
@@ -724,6 +731,12 @@ async function refresh() {
   renderCode();
   if (!$("folders").hidden) loadSummaries();
   if (!$("code").hidden) loadCodeSummaries();
+  // A connector finished signing in while the window was away: ask again so the row turns "connected".
+  if (!$("connectors").hidden || !$("folders").hidden) {
+    await loadComposioData();
+    renderConnectors();
+    renderConnectorRows();
+  }
 }
 
 // Back from the code folders window (or anything else that changed the settings): shown as they are now.
