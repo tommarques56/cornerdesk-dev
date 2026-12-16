@@ -7,6 +7,7 @@
 
 mod clipboard;
 mod code;
+mod composio;
 mod editors;
 mod helper;
 mod hotkey;
@@ -654,7 +655,8 @@ fn main() {
             app_state, open_window, open_settings, choose_folders, index_now, quit_app, close_window, pause_indexing,
             remove_folder, set_skipped, set_skip_types, set_index_hours, code_setup_info, set_code_folders, choose_code_folders,
             remove_code_folder, turn_off_code, set_code_editor, window_resized, copy_file, drag_out, set_hotkey, hold_hotkey,
-            set_tray_click, check_for_updates, offer_update, set_update_checks, open_licenses
+            set_tray_click, check_for_updates, offer_update, set_update_checks, open_licenses,
+            composio_save, composio_auth_configs_list, composio_accounts, composio_connect, composio_disconnect, composio_sync
         ])
         .build(tauri::generate_context!())
         .expect("CornerDesk couldn't start");
@@ -1246,6 +1248,7 @@ fn settings_info(app: AppHandle, shell: State<'_, Arc<Shell>>) -> Value {
             "editors": editors::installed().iter().map(|(editor, _)| json!({"id": editor.id, "name": editor.name}))
                 .collect::<Vec<_>>(),
         },
+        "composio": {"key": settings.composio_key, "authConfigs": settings.composio_auth_configs},
         "state": shell.snapshot(),
         "updateChecks": !settings.update_checks_off,
         "installsUpdates": updates::installs_itself(),
@@ -1277,6 +1280,110 @@ fn storage(shell: &Shell) -> Value {
         "codeBytes": size("code.sqlite"),
         "models": models.map(|folder| folder.display().to_string()),
     })
+}
+
+// MARK: Connectors (Composio)
+
+/// Where connector content lands, beside the index.
+fn connectors_folder(shell: &Shell) -> PathBuf {
+    shell.options.index_folder()
+        .and_then(|index| index.parent().map(|parent| parent.join("connectors")))
+        .unwrap_or_else(|| PathBuf::from("connectors"))
+}
+
+/// A URL in the person's browser.
+fn open_browser(url: &str) {
+    #[cfg(target_os = "windows")]
+    let _ = std::process::Command::new("cmd").args(["/C", "start", "", url]).spawn();
+    #[cfg(target_os = "linux")]
+    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    let _ = url;
+}
+
+/// Settings → Connectors: the key and the auth config chosen per provider.
+#[tauri::command]
+async fn composio_save(shell: State<'_, Arc<Shell>>, key: String, auth_configs: std::collections::HashMap<String, String>) -> Result<(), String> {
+    let mut settings = shell.settings.lock().unwrap();
+    settings.composio_key = key;
+    settings.composio_auth_configs = auth_configs;
+    settings.save(&shell.settings_path).map_err(|error| error.to_string())
+}
+
+/// The project's auth configs, for the picker.
+#[tauri::command]
+async fn composio_auth_configs_list(shell: State<'_, Arc<Shell>>) -> Result<Vec<Value>, String> {
+    let key = shell.settings.lock().unwrap().composio_key.clone();
+    if key.is_empty() {
+        return Err("the Composio key isn't set yet".into());
+    }
+    composio::auth_configs(&key).await
+}
+
+/// The connections under this user.
+#[tauri::command]
+async fn composio_accounts(shell: State<'_, Arc<Shell>>) -> Result<Vec<Value>, String> {
+    let key = shell.settings.lock().unwrap().composio_key.clone();
+    if key.is_empty() {
+        return Err("the Composio key isn't set yet".into());
+    }
+    composio::accounts(&key).await
+}
+
+/// Settings → Connectors, Connect: starts the sign-in and opens it in the browser.
+#[tauri::command]
+async fn composio_connect(shell: State<'_, Arc<Shell>>, provider: String) -> Result<String, String> {
+    let (key, config) = {
+        let settings = shell.settings.lock().unwrap();
+        (settings.composio_key.clone(), settings.composio_auth_configs.get(&provider).cloned())
+    };
+    if key.is_empty() {
+        return Err("the Composio key isn't set yet".into());
+    }
+    let Some(config) = config else {
+        return Err(format!("choose an auth config for {provider} first"));
+    };
+    let url = composio::connect(&key, &config).await?;
+    open_browser(&url);
+    Ok(url)
+}
+
+#[tauri::command]
+async fn composio_disconnect(shell: State<'_, Arc<Shell>>, id: String) -> Result<(), String> {
+    let key = shell.settings.lock().unwrap().composio_key.clone();
+    if key.is_empty() {
+        return Err("the Composio key isn't set yet".into());
+    }
+    composio::disconnect(&key, &id).await
+}
+
+/// Settings → Connectors, Sync: reads the provider's content through the connection and indexes it like any folder.
+#[tauri::command]
+async fn composio_sync(app: AppHandle, shell: State<'_, Arc<Shell>>, provider: String) -> Result<usize, String> {
+    let settings = shell.settings.lock().unwrap().clone();
+    if settings.composio_key.is_empty() {
+        return Err("the Composio key isn't set yet".into());
+    }
+    let account = composio::accounts(&settings.composio_key).await?
+        .iter().map(composio::account_fields)
+        .find(|(_, toolkit, status)| toolkit.eq_ignore_ascii_case(&provider) && !status.eq_ignore_ascii_case("inactive"))
+        .map(|(id, _, _)| id)
+        .ok_or_else(|| format!("{provider} isn't connected yet"))?;
+    let out = connectors_folder(&shell);
+    let written = match provider.to_ascii_lowercase().as_str() {
+        "gmail" => composio::sync_gmail(&settings.composio_key, &account, &out).await?,
+        "notion" => composio::sync_notion(&settings.composio_key, &account, &out).await?,
+        _ => return Err(format!("{provider} isn't ready yet")),
+    };
+    {
+        let mut settings = shell.settings.lock().unwrap();
+        if !settings.folders.iter().any(|folder| Path::new(folder) == out) {
+            settings.folders.push(out.display().to_string());
+            settings.save(&shell.settings_path).map_err(|error| error.to_string())?;
+        }
+    }
+    run_index(&app);
+    Ok(written)
 }
 
 /// Settings → General, recording a new shortcut: the current one is let go meanwhile (`held`), so that pressing it

@@ -34,6 +34,7 @@ function showTab(name) {
   for (const tab of document.querySelectorAll(".tab")) tab.hidden = tab.id !== name;
   if (name === "folders") loadSummaries();
   if (name === "code") loadCodeSummaries();
+  if (name === "connectors") loadComposio();
 }
 
 for (const button of document.querySelectorAll("#tabs button")) button.onclick = () => showTab(button.dataset.tab);
@@ -423,6 +424,119 @@ $("code-off-go").onclick = async () => {
   }
   await refresh();
 };
+
+// MARK: Connectors (Composio)
+
+const PROVIDERS = [["gmail", "Gmail"], ["notion", "Notion"], ["drive", "Drive"]];
+let composioConfigs = [];
+let composioAccounts = [];
+
+/// The key field and one row per provider: its auth config, its connection, Connect / Sync / Disconnect.
+function renderConnectors() {
+  $("composio-key").value = info.composio?.key || "";
+  const cards = $("connector-cards");
+  cards.replaceChildren();
+  for (const [slug, name] of PROVIDERS) {
+    const account = composioAccounts.find((item) => (item.toolkit || "").toLowerCase() === slug);
+    const row = element("div", "row");
+    const text = element("div", "text");
+    text.append(element("div", "name", name));
+    text.append(element("div", "path", account ? `connected (${account.status || "active"})` : "not connected"));
+    const side = element("div", "side");
+    const select = element("select", "field");
+    select.dataset.provider = slug;
+    const configs = composioConfigs.filter((config) => (config.toolkit || "").toLowerCase() === slug);
+    const placeholder = element("option", "", configs.length ? "Choose an auth config…" : `No auth config in Composio for ${name}`);
+    placeholder.value = "";
+    select.append(placeholder);
+    for (const config of configs) {
+      const option = element("option", "", config.name || config.id);
+      option.value = config.id;
+      select.append(option);
+    }
+    select.value = info.composio?.authConfigs?.[slug] || "";
+    select.onchange = persistComposio;
+    side.append(select);
+    side.append(connectorButton(account ? "Sync" : "Connect", () => (account ? syncProvider(slug) : connectProvider(slug))));
+    if (account) {
+      side.append(connectorButton("Disconnect", () => {
+        invoke("composio_disconnect", { id: account.id }).then(() => loadComposio()).catch(fail);
+      }));
+    }
+    row.append(text, side);
+    cards.append(row);
+  }
+}
+
+function connectorButton(label, action) {
+  const button = element("button", "", label);
+  button.onclick = action;
+  return button;
+}
+
+/// The key and the chosen auth configs, saved together.
+async function persistComposio() {
+  const authConfigs = {};
+  for (const select of document.querySelectorAll("#connector-cards select")) {
+    if (select.value) authConfigs[select.dataset.provider] = select.value;
+  }
+  info.composio = { ...(info.composio || {}), key: $("composio-key").value, authConfigs };
+  try {
+    await invoke("composio_save", { key: $("composio-key").value, authConfigs });
+    message("saved");
+  } catch (error) {
+    fail(error);
+  }
+}
+
+function message(text) {
+  $("composio-msg").hidden = false;
+  $("composio-msg").textContent = text;
+}
+
+async function connectProvider(slug) {
+  try {
+    await persistComposio();
+    const url = await invoke("composio_connect", { provider: slug });
+    message(`Sign in in the browser, then come back and press Sync: ${url}`);
+  } catch (error) {
+    fail(error);
+  }
+}
+
+async function syncProvider(slug) {
+  message(`Reading ${slug}…`);
+  try {
+    const written = await invoke("composio_sync", { provider: slug });
+    message(`${written} ${written === 1 ? "document" : "documents"} indexed from ${slug}.`);
+    await refresh();
+  } catch (error) {
+    fail(error);
+  }
+}
+
+/// The tab's contents: the project's auth configs and connections, or the API's own complaint.
+async function loadComposio() {
+  if (!info.composio?.key) {
+    composioConfigs = [];
+    composioAccounts = [];
+    renderConnectors();
+    message("Put the Composio key first (dashboard.composio.dev → API keys), then reopen this tab.");
+    return;
+  }
+  try {
+    composioConfigs = await invoke("composio_auth_configs_list");
+  } catch (error) {
+    composioConfigs = [];
+    message(String(error));
+  }
+  try {
+    composioAccounts = await invoke("composio_accounts");
+  } catch {
+    composioAccounts = composioAccounts || [];
+  }
+  renderConnectors();
+}
 
 // MARK: Storage
 

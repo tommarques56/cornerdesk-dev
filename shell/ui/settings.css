@@ -77,3 +77,13 @@ select.field {
 .path-button:hover { color: var(--text); text-decoration: underline; }
 .privacy-text { font-size: 12px; color: var(--secondary); line-height: 1.5; margin: 0; }
 .problem { color: #c4441c; }
+
+/* Connectors (Composio): the key field and the provider rows. */
+.connector-fact input.field { width: 300px; }
+#connector-cards { margin-top: 12px; }
+#connector-cards .side { display: flex; align-items: center; gap: 8px; flex: none; }
+#connector-cards .side button {
+  font: inherit; font-size: 12px; color: var(--secondary); background: none; border: 0; padding: 2px 4px; cursor: pointer;
+}
+#connector-cards .side button:hover { color: var(--text); text-decoration: underline; }
+#composio-msg { margin-top: 12px; word-break: break-word; }

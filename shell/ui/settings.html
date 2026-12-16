@@ -11,6 +11,7 @@
     <button role="tab" data-tab="general">General</button>
     <button role="tab" data-tab="folders">Folders</button>
     <button role="tab" data-tab="code">Code</button>
+    <button role="tab" data-tab="connectors">Connectors</button>
     <button role="tab" data-tab="storage">Storage</button>
   </nav>
   <main class="settings">
@@ -137,6 +138,17 @@
           <button class="danger" id="code-off-go">Turn Off</button>
         </div>
       </div>
+    </section>
+
+    <section class="tab" id="connectors" role="tabpanel" hidden>
+      <h3>Composio</h3>
+      <p class="intro">Connectors bring Gmail and Notion into CornerDesk's search: the content is fetched through
+        Composio and indexed on this computer, like any folder. The key stays here.</p>
+      <div class="card facts connector-fact">
+        <div class="fact"><span>API key</span><input class="field" type="password" id="composio-key" placeholder="ck_…" autocomplete="off"></div>
+      </div>
+      <div class="card list" id="connector-cards"></div>
+      <p class="note" id="composio-msg" hidden></p>
     </section>
 
     <section class="tab" id="storage" role="tabpanel" hidden>

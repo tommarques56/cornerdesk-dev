@@ -42,6 +42,10 @@ pub struct Settings {
     pub processor_only: bool,
     /// When CornerDesk last checked for updates (seconds since 1970).
     pub update_checked: u64,
+    /// Composio (Settings → Connectors): the project API key, and the auth config chosen per provider. The key stays
+    /// on this computer.
+    pub composio_key: String,
+    pub composio_auth_configs: std::collections::HashMap<String, String>,
 }
 
 /// The window's size inside its frame (logical pixels), where it was (physical; Wayland doesn't tell), and whether it
