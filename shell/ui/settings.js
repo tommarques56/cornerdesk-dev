@@ -431,8 +431,10 @@ const PROVIDERS = [["gmail", "Gmail"], ["notion", "Notion"], ["drive", "Drive"]]
 let composioAccounts = [];
 
 /// The key field and one row per provider: the connection behind it, Connect / Sync / Disconnect.
+/// With a proxy configured the key lives server-side, so the field goes away.
 function renderConnectors() {
   $("composio-key").value = info.composio?.key || "";
+  $("composio-key-fact").hidden = Boolean(info.composio?.proxy);
   const cards = $("connector-cards");
   cards.replaceChildren();
   for (const [slug, name] of PROVIDERS) {
