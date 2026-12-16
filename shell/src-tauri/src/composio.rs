@@ -7,6 +7,7 @@
 //! comes back is written as plain-text files under the connectors folder, which the indexer reads
 //! like any other folder.
 
+use futures::stream::StreamExt;
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -20,8 +21,14 @@ pub enum Route<'a> {
     Proxy { url: &'a str, token: &'a str },
 }
 
-/// The MCP endpoint, as a server-sent events stream of JSON-RPC answers.
+/// The MCP endpoint, as a server-sent events stream of JSON-RPC answers. Same minute-long limit as
+/// the proxy: a hung call must never stall a sync.
 async fn call_mcp(key: &str, tool: &str, args: Value) -> Result<Value, String> {
+    tokio::time::timeout(std::time::Duration::from_secs(60), mcp_call(key, tool, args)).await
+        .map_err(|_| "Composio took too long to answer".to_string())?
+}
+
+async fn mcp_call(key: &str, tool: &str, args: Value) -> Result<Value, String> {
     let response = reqwest::Client::new()
         .post(MCP)
         .header("x-consumer-api-key", key)
@@ -46,8 +53,15 @@ async fn call_mcp(key: &str, tool: &str, args: Value) -> Result<Value, String> {
     Ok(inner.get("data").cloned().unwrap_or(inner))
 }
 
-/// The proxy function, which hides the key and knows which account belongs to this install.
+/// The proxy function, which hides the key and knows which account belongs to this install. A call that
+/// takes longer than a minute is given up on: Composio occasionally hangs on a message, and a sync
+/// that waits forever would stall the whole mailbox (the message is retried on the next sync).
 async fn call_proxy(url: &str, token: &str, args: Value) -> Result<Value, String> {
+    tokio::time::timeout(std::time::Duration::from_secs(60), proxy_call(url, token, args)).await
+        .map_err(|_| "the proxy took too long to answer".to_string())?
+}
+
+async fn proxy_call(url: &str, token: &str, args: Value) -> Result<Value, String> {
     let response = reqwest::Client::new()
         .post(url)
         .header("x-user-token", token)
@@ -152,16 +166,30 @@ async fn proxy(route: &Route<'_>, toolkit: &str, endpoint: &str, method: &str, h
     })
 }
 
-/// Gmail's messages — the whole mailbox, however old — as text files under `out`. The list is paged
-/// to the end (Gmail reports up to 500 ids per page); messages already on disk from an earlier sync
-/// are left alone, so a periodic sync only reads what arrived since. `done` is called as each message
-/// lands, so the caller can show progress.
-pub async fn sync_gmail(route: &Route<'_>, out: &Path, mut done: impl FnMut(usize, usize)) -> Result<usize, String> {
+/// Gmail's messages — the whole mailbox, however old — as text files under `out`. `since` is a
+/// "YYYY-MM-DD" date: only messages received after it are listed (a periodic check passes the date of
+/// the last one; the first read walks the whole mailbox to the oldest message). The list is paged to
+/// the end (Gmail reports up to 500 ids per page); messages already on disk are left alone, and the
+/// messages themselves are fetched twenty-four at a time. Before listing, Gmail's own count of the
+/// mailbox is read (`/profile` → `messagesTotal`) and compared with what was listed, so "we have them
+/// all" is checked against the source of truth rather than assumed. Returns (written, failed): one bad
+/// message doesn't stop the sync, the next one retries it. `done` is called as progress is made, so
+/// the caller can show a live count.
+pub async fn sync_gmail(route: &Route<'_>, out: &Path, since: Option<&str>, mut done: impl FnMut(usize, usize)) -> Result<(usize, usize), String> {
     std::fs::create_dir_all(out).map_err(|error| error.to_string())?;
+    // Gmail's authoritative count, used to prove the listing reached the end. Only known on the first
+    // full read; an incremental check just trusts the listing.
+    let mailbox_total: Option<usize> = proxy(route, "gmail", "https://gmail.googleapis.com/gmail/v1/users/me/profile", "GET", &[], None)
+        .await.ok()
+        .and_then(|profile| profile.pointer("/messagesTotal").and_then(Value::as_u64))
+        .map(|n| n as usize);
     let mut ids: Vec<String> = Vec::new();
     let mut page: Option<String> = None;
     loop {
-        let mut endpoint = String::from("https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=500");
+        let mut endpoint = String::from("https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=500&fields=nextPageToken%2Cmessages%28id%29");
+        if let Some(since) = since {
+            endpoint.push_str(&format!("&q=after%3A{since}"));
+        }
         if let Some(token) = &page {
             endpoint.push_str(&format!("&pageToken={token}"));
         }
@@ -177,37 +205,94 @@ pub async fn sync_gmail(route: &Route<'_>, out: &Path, mut done: impl FnMut(usiz
         }
     }
     let total = ids.len();
-    let mut written = 0;
-    for (step, id) in ids.iter().enumerate() {
-        done(step + 1, total);
-        // Already read by an earlier sync: the periodic check only fetches what's new.
-        if out.join(format!("gmail-{id}.txt")).exists() {
-            continue;
-        }
-        let message = proxy(route, "gmail",
-            &format!("https://gmail.googleapis.com/gmail/v1/users/me/messages/{id}?format=full"), "GET", &[], None).await?;
-        let payload = &message["payload"];
-        let header = |name: &str| -> String {
-            payload.pointer("/headers").and_then(Value::as_array).and_then(|headers| headers.iter()
-                .find(|header| header.get("name").and_then(Value::as_str)
-                    .is_some_and(|shown| shown.eq_ignore_ascii_case(name)))
-                .and_then(|header| header.get("value").and_then(Value::as_str))
-                .map(str::to_string)).unwrap_or_default()
-        };
-        let body = find_body(payload);
-        let body = if body.trim().is_empty() {
-            strip_tags(&decode_body(payload.pointer("/body/data").and_then(Value::as_str).unwrap_or_default()))
-        } else {
-            body
-        };
-        if body.trim().is_empty() {
-            continue;
-        }
-        let text = format!("From: {}\nSubject: {}\nDate: {}\n\n{}", header("From"), header("Subject"), header("Date"), body);
-        std::fs::write(out.join(format!("gmail-{id}.txt")), text).map_err(|error| error.to_string())?;
-        written += 1;
+    eprintln!("cornerdesk-shell: gmail listed {total} messages (since {})", since.unwrap_or("the beginning"));
+    match mailbox_total {
+        Some(expected) if expected > total => eprintln!(
+            "cornerdesk-shell: WARNING — Gmail counts {expected} messages but only {total} were listed; the rest are retried on the next sync"),
+        Some(expected) => eprintln!("cornerdesk-shell: mailbox complete — {expected} of {expected} messages listed"),
+        None => {}
     }
-    Ok(written)
+    let mut written = 0;
+    let mut failed = 0;
+    let mut step = 0;
+    // Twenty-four messages in flight at once: Gmail allows this comfortably, and it turns a 36k
+    // mailbox from days into hours. Failed ones are counted, not retried here — the next sync
+    // (incremental, quick) picks them up.
+    let fetches: Vec<_> = ids.iter().map(|id| {
+        let id = id.clone();
+        async move { fetch_one(route, out, &id).await }
+    }).collect();
+    let mut answers = futures::stream::iter(fetches).buffer_unordered(24);
+    while let Some(answer) = answers.next().await {
+        step += 1;
+        match answer {
+            Ok(true) => written += 1,
+            Ok(false) => {}   // already on disk, or nothing to read in it
+            Err(error) => {
+                failed += 1;
+                eprintln!("cornerdesk-shell: a Gmail message couldn't be read: {error}");
+            }
+        }
+        if step % 25 == 0 {
+            eprintln!("cornerdesk-shell: gmail reading, {step} of {total}");
+            done(step, total);
+        }
+    }
+    done(step, total);
+    if failed > 0 {
+        eprintln!("cornerdesk-shell: gmail sync finished with {failed} unreadable messages (retried next time)");
+    }
+    Ok((written, failed))
+}
+
+/// One message, written as a text file. Ok(false) when there's nothing to write: it's already on disk
+/// from an earlier sync, or the message holds no text (an image, an empty draft).
+async fn fetch_one(route: &Route<'_>, out: &Path, id: &str) -> Result<bool, String> {
+    let file = out.join(format!("gmail-{id}.txt"));
+    if file.exists() {
+        return Ok(false);
+    }
+    let base = format!("https://gmail.googleapis.com/gmail/v1/users/me/messages/{id}");
+    let message = proxy(route, "gmail", &format!("{base}?format=full"), "GET", &[], None).await?;
+    // A big answer doesn't come back inline: Composio saves it to its sandbox and returns a truncated
+    // preview (the wrapper carries remote_file_info instead of the message). The full text of those
+    // isn't reachable, so the message comes back with its headers and snippet instead — it stays in
+    // the index, searchable by who, when and what.
+    if message.get("payload").is_none() && (message.get("remote_file_info").is_some() || message.get("results").is_some()) {
+        let small = proxy(route, "gmail",
+            &format!("{base}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date&metadataHeaders=To"),
+            "GET", &[], None).await?;
+        let payload = &small["payload"];
+        let snippet = small.get("snippet").and_then(Value::as_str).unwrap_or_default();
+        let text = format!("{}\n\n{}", message_headers(payload, &["From", "Subject", "Date", "To"]), snippet);
+        std::fs::write(&file, text).map_err(|error| error.to_string())?;
+        return Ok(true);
+    }
+    let payload = &message["payload"];
+    let body = find_body(payload);
+    let body = if body.trim().is_empty() {
+        strip_tags(&decode_body(payload.pointer("/body/data").and_then(Value::as_str).unwrap_or_default()))
+    } else {
+        body
+    };
+    if body.trim().is_empty() {
+        return Ok(false);
+    }
+    let text = format!("{}\n\n{}", message_headers(payload, &["From", "Subject", "Date"]), body);
+    std::fs::write(&file, text).map_err(|error| error.to_string())?;
+    Ok(true)
+}
+
+/// The asked-for headers of a message's payload, as "Name: value" lines.
+fn message_headers(payload: &Value, names: &[&str]) -> String {
+    let found = |name: &str| -> String {
+        payload.pointer("/headers").and_then(Value::as_array).and_then(|headers| headers.iter()
+            .find(|header| header.get("name").and_then(Value::as_str)
+                .is_some_and(|shown| shown.eq_ignore_ascii_case(name)))
+            .and_then(|header| header.get("value").and_then(Value::as_str))
+            .map(str::to_string)).unwrap_or_default()
+    };
+    names.iter().map(|name| format!("{name}: {}", found(name))).collect::<Vec<_>>().join("\n")
 }
 
 /// Notion pages the connection can see, as text files under `out`. The search is paged to the end.
