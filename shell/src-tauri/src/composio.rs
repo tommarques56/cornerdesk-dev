@@ -174,8 +174,9 @@ async fn proxy(route: &Route<'_>, toolkit: &str, endpoint: &str, method: &str, h
 /// mailbox is read (`/profile` → `messagesTotal`) and compared with what was listed, so "we have them
 /// all" is checked against the source of truth rather than assumed. Returns (written, failed): one bad
 /// message doesn't stop the sync, the next one retries it. `done` is called as progress is made, so
-/// the caller can show a live count.
-pub async fn sync_gmail(route: &Route<'_>, out: &Path, since: Option<&str>, mut done: impl FnMut(usize, usize)) -> Result<(usize, usize), String> {
+/// the caller can show a live count; on a full read it also carries the date (epoch ms) of the oldest
+/// message seen so far, so the counter can say how far back the reading has gone.
+pub async fn sync_gmail(route: &Route<'_>, out: &Path, since: Option<&str>, mut done: impl FnMut(usize, usize, Option<u64>)) -> Result<(usize, usize), String> {
     std::fs::create_dir_all(out).map_err(|error| error.to_string())?;
     // Gmail's authoritative count, used to prove the listing reached the end. Only known on the first
     // full read; an incremental check just trusts the listing.
@@ -215,6 +216,9 @@ pub async fn sync_gmail(route: &Route<'_>, out: &Path, since: Option<&str>, mut 
     let mut written = 0;
     let mut failed = 0;
     let mut step = 0;
+    // The oldest message read so far (its internalDate), so the counter can show how far back the
+    // reading has gone. Only shown on a full read: an incremental one starts at the newest message.
+    let mut oldest: Option<u64> = None;
     // A hundred messages in flight at once: a 36k mailbox goes from days to hours. If Gmail pushes
     // back (rate limit), the refused ones are counted here and picked up by the next sync, which is
     // incremental and quick — nothing is lost, it just waits its turn.
@@ -226,8 +230,15 @@ pub async fn sync_gmail(route: &Route<'_>, out: &Path, since: Option<&str>, mut 
     while let Some(answer) = answers.next().await {
         step += 1;
         match answer {
-            Ok(true) => written += 1,
-            Ok(false) => {}   // already on disk, or nothing to read in it
+            Ok((true, internal)) => {
+                written += 1;
+                if let Some(when) = internal {
+                    if oldest.map_or(true, |oldest| when < oldest) {
+                        oldest = Some(when);
+                    }
+                }
+            }
+            Ok((false, _)) => {}   // already on disk, or nothing to read in it
             Err(error) => {
                 failed += 1;
                 eprintln!("cornerdesk-shell: a Gmail message couldn't be read: {error}");
@@ -235,25 +246,28 @@ pub async fn sync_gmail(route: &Route<'_>, out: &Path, since: Option<&str>, mut 
         }
         if step % 25 == 0 {
             eprintln!("cornerdesk-shell: gmail reading, {step} of {total}");
-            done(step, total);
+            done(step, total, if since.is_none() { oldest } else { None });
         }
     }
-    done(step, total);
+    done(step, total, if since.is_none() { oldest } else { None });
     if failed > 0 {
         eprintln!("cornerdesk-shell: gmail sync finished with {failed} unreadable messages (retried next time)");
     }
     Ok((written, failed))
 }
 
-/// One message, written as a text file. Ok(false) when there's nothing to write: it's already on disk
-/// from an earlier sync, or the message holds no text (an image, an empty draft).
-async fn fetch_one(route: &Route<'_>, out: &Path, id: &str) -> Result<bool, String> {
+/// One message, written as a text file. Ok((false, _)) when there's nothing to write: it's already on
+/// disk from an earlier sync, or the message holds no text (an image, an empty draft). The date that
+/// comes back with it (epoch ms, Gmail's `internalDate`) lets the sync report how far back it has read.
+async fn fetch_one(route: &Route<'_>, out: &Path, id: &str) -> Result<(bool, Option<u64>), String> {
     let file = out.join(format!("gmail-{id}.txt"));
     if file.exists() {
-        return Ok(false);
+        return Ok((false, None));
     }
     let base = format!("https://gmail.googleapis.com/gmail/v1/users/me/messages/{id}");
     let message = proxy(route, "gmail", &format!("{base}?format=full"), "GET", &[], None).await?;
+    let internal = message.pointer("/internalDate").and_then(Value::as_str)
+        .and_then(|text| text.parse::<u64>().ok());
     // A big answer doesn't come back inline: Composio saves it to its sandbox and returns a truncated
     // preview (the wrapper carries remote_file_info instead of the message). The full text of those
     // isn't reachable, so the message comes back with its headers and snippet instead — it stays in
@@ -266,7 +280,7 @@ async fn fetch_one(route: &Route<'_>, out: &Path, id: &str) -> Result<bool, Stri
         let snippet = small.get("snippet").and_then(Value::as_str).unwrap_or_default();
         let text = format!("{}\n\n{}", message_headers(payload, &["From", "Subject", "Date", "To"]), snippet);
         std::fs::write(&file, text).map_err(|error| error.to_string())?;
-        return Ok(true);
+        return Ok((true, internal));
     }
     let payload = &message["payload"];
     let body = find_body(payload);
@@ -276,11 +290,11 @@ async fn fetch_one(route: &Route<'_>, out: &Path, id: &str) -> Result<bool, Stri
         body
     };
     if body.trim().is_empty() {
-        return Ok(false);
+        return Ok((false, internal));
     }
     let text = format!("{}\n\n{}", message_headers(payload, &["From", "Subject", "Date"]), body);
     std::fs::write(&file, text).map_err(|error| error.to_string())?;
-    Ok(true)
+    Ok((true, internal))
 }
 
 /// The asked-for headers of a message's payload, as "Name: value" lines.

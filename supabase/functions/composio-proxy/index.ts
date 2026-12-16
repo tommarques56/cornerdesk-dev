@@ -12,7 +12,8 @@ const db = createClient(
   Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
 );
 
-/// One MCP tools/call; the tool's JSON answer comes back as its "data".
+/// One MCP tools/call; the tool's JSON answer comes back as its "data". Composio occasionally hangs
+/// on a message; the call is given up on after 45 seconds so one bad message never stalls a sync.
 async function mcp(tool: string, args: unknown): Promise<Record<string, unknown>> {
   const response = await fetch(MCP, {
     method: "POST",
@@ -22,6 +23,7 @@ async function mcp(tool: string, args: unknown): Promise<Record<string, unknown>
       Accept: "application/json, text/event-stream",
     },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: tool, arguments: args } }),
+    signal: AbortSignal.timeout(45_000),
   });
   const text = await response.text();
   const line = text.split("\n").reverse().find((candidate) => candidate.startsWith("data: "));

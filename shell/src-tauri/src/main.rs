@@ -1386,19 +1386,52 @@ async fn sync_provider(app: &AppHandle, shell: &State<'_, Arc<Shell>>, provider:
     // connector counts its own content.
     move_old_connector_files(&root, provider);
     let _ = app.emit("connector-progress", json!({"provider": provider, "step": 0, "total": 0}));
-    let done = |step: usize, total: usize| {
-        set_status(app, &format!("Reading {provider}: {step} of {total} messages…"));
-        let _ = app.emit("connector-progress", json!({"provider": provider, "step": step, "total": total}));
+    // The live counter, and the date of the oldest message a full read has reached so far ("back to …").
+    let mut oldest_seen: Option<String> = None;
+    let mut done = |step: usize, total: usize, oldest: Option<u64>| {
+        let back = oldest.map(|when| civil_date(when / 1000));
+        if let Some(date) = &back {
+            oldest_seen = Some(date.clone());
+        }
+        set_status(app, &format!("Reading {provider}: {step} of {total} messages{}…",
+            back.as_ref().map(|date| format!(" · back to {date}")).unwrap_or_default()));
+        let _ = app.emit("connector-progress", json!({
+            "provider": provider, "step": step, "total": total, "oldest": back}));
     };
-    let result = match provider {
-        "gmail" => composio::sync_gmail(&route_for(&settings), &out, |step, total| done(step, total)).await,
+    // Gmail: the first read walks the whole mailbox (no date, so the oldest messages are included);
+    // later reads list only what arrived since the last clean sync, which keeps the periodic check quick.
+    // The date lives beside the content, so it survives restarts. A sync that couldn't read everything
+    // leaves the old date, and the next one retries those messages. A marker file says a read is under
+    // way: if the app is closed mid-read, the next start sees it and carries on from where it stopped
+    // (messages already on disk are skipped), so nothing is left unsynced.
+    let since_file = root.join("gmail-last-sync.txt");
+    let answer = match provider {
+        "gmail" => {
+            let marker = root.join("gmail-sync-in-progress.txt");
+            let _ = std::fs::write(&marker, "reading");
+            let since = std::fs::read_to_string(&since_file).ok()
+                .map(|text| text.trim().to_string()).filter(|text| !text.is_empty());
+            let result = composio::sync_gmail(&route_for(&settings), &out, since.as_deref(), |step, total, oldest| done(step, total, oldest)).await;
+            let _ = std::fs::remove_file(&marker);
+            if let Ok((_, failed)) = &result {
+                if *failed == 0 {
+                    let _ = std::fs::write(&since_file, today_date());
+                }
+            }
+            // The date of the first (oldest) message read stays beside the content, so the row can
+            // keep showing how far back the mailbox was read.
+            if let Some(date) = &oldest_seen {
+                let _ = std::fs::write(root.join("gmail-oldest.txt"), date);
+            }
+            result.map(|(written, _)| written)
+        }
         "notion" => composio::sync_notion(&route_for(&settings), &out).await,
         "drive" => composio::sync_drive(&route_for(&settings), &out).await,
         _ => return Err(format!("{provider} isn't ready yet")),
     };
     // Told whatever happened, so a row never stays stuck on "Reading…".
     let _ = app.emit("connector-progress", json!({"provider": provider, "finished": true}));
-    let written = result?;
+    let written = answer?;
     {
         let mut settings = shell.settings.lock().unwrap();
         if !settings.folders.iter().any(|folder| Path::new(folder) == out)
@@ -1433,6 +1466,28 @@ fn move_old_connector_files(root: &Path, provider: &str) {
     }
 }
 
+/// Today's date as Gmail's search wants it ("YYYY-MM-DD"), for the marker that keeps a periodic Gmail
+/// sync to only the messages that arrived since the last clean read.
+fn today_date() -> String {
+    civil_date(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs()).unwrap_or_default())
+}
+
+/// An epoch-second timestamp as "YYYY-MM-DD", without a calendar crate: days since 1970, then the
+/// civil-date formula. Used for today and for the date of the oldest message a sync has read.
+fn civil_date(secs: u64) -> String {
+    let days = (secs / 86400) as i64 + 719468;               // shift the era to March 1, 2000
+    let era = if days >= 0 { days } else { days - 146096 } / 146097;
+    let day_of_era = (days - era * 146097) as u64;            // [0, 146096]
+    let year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36524 - day_of_era / 146096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted = (5 * day_of_year + 2) / 153;                // March-based month, [0, 11]
+    let day = (day_of_year - (153 * shifted + 2) / 5 + 1) as u64;
+    let month = if shifted < 10 { shifted + 3 } else { shifted - 9 };
+    let year = year_of_era as i64 + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
 /// Settings: how many documents each connector holds on disk (its subfolder of the connectors folder).
 #[tauri::command]
 fn composio_counts(shell: State<'_, Arc<Shell>>) -> Value {
@@ -1441,7 +1496,9 @@ fn composio_counts(shell: State<'_, Arc<Shell>>) -> Value {
         std::fs::read_dir(root.join(provider)).map(|entries| entries.flatten()
             .filter(|entry| entry.path().is_file()).count() as u64).unwrap_or(0)
     };
-    json!({"gmail": count("gmail"), "notion": count("notion"), "drive": count("drive")})
+    let oldest = std::fs::read_to_string(root.join("gmail-oldest.txt")).ok()
+        .map(|text| text.trim().to_string()).filter(|text| !text.is_empty());
+    json!({"gmail": count("gmail"), "notion": count("notion"), "drive": count("drive"), "gmail_oldest": oldest})
 }
 
 /// Connectors are checked like folders: every fifteen minutes each connected provider is read again
@@ -1450,8 +1507,14 @@ fn composio_counts(shell: State<'_, Arc<Shell>>) -> Value {
 fn start_connector_sync(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
+        // A read that was under way when the app last closed: say so, and the check below carries it
+        // on from where it stopped (messages already on disk are skipped).
+        if connectors_folder(&app.state()).join("gmail-sync-in-progress.txt").exists() {
+            set_status(&app, "Continuing the Gmail reading where it stopped…");
+        }
         tokio::time::sleep(Duration::from_secs(20)).await;
         loop {
+            eprintln!("cornerdesk-shell: connector check starting");
             let configured = {
                 let shell = app.state::<Arc<Shell>>();
                 let settings = shell.settings.lock().unwrap();
@@ -1459,14 +1522,15 @@ fn start_connector_sync(app: &AppHandle) {
             };
             if configured {
                 for provider in ["gmail", "notion", "drive"] {
-                    if let Err(error) = sync_provider(&app, &app.state(), provider).await {
+                    match sync_provider(&app, &app.state(), provider).await {
+                        Ok(written) => eprintln!("cornerdesk-shell: {provider} sync done, {written} new"),
                         // Nothing connected (the usual case for two of the three): not a problem to show.
-                        if !error.contains("isn't connected yet") {
-                            eprintln!("cornerdesk-shell: {provider} connector sync: {error}");
-                        }
+                        Err(error) if error.contains("isn't connected yet") => {}
+                        Err(error) => eprintln!("cornerdesk-shell: {provider} connector sync: {error}"),
                     }
                 }
             }
+            eprintln!("cornerdesk-shell: connector check finished, next in 15 minutes");
             tokio::time::sleep(Duration::from_secs(15 * 60)).await;
         }
     });

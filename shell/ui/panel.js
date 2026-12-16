@@ -372,7 +372,7 @@ function renderFooter() {
   else if (state.caveat && !state.isCode) summary = state.caveat;
   else summary = `${strong} ${strong === 1 ? "result" : "results"}` + (weaker ? ` · ${weaker} weaker` : "");
   $summary.textContent = summary;
-  $keys.textContent = `↩ Open   ${MOD}↩ Show in ${FILE_MANAGER}   ␣ Preview`;
+  $keys.textContent = `↩ Open   ${MOD}↩ Show in ${FILE_MANAGER}   ␣ Preview   ${MOD}⇧␣ Slide`;
 }
 
 // MARK: The big preview (Space, as Quick Look on the Mac)
@@ -440,6 +440,13 @@ $query.addEventListener("compositionend", () => {
 document.addEventListener("keydown", (event) => {
   if (state.composing || event.isComposing) return; // an input method is composing: its keys
   const modifier = isMac ? event.metaKey : event.ctrlKey;
+  // Ctrl/Cmd+Shift+Space: slide the chosen document open to read it without opening the file —
+  // it works while typing too (a plain Space there would only type a space). Space or Esc puts it away.
+  if (event.key === " " && modifier && event.shiftKey) {
+    event.preventDefault();
+    if (state.selection && state.selection !== WEAKER) toggleBig();
+    return;
+  }
   switch (event.key) {
     case "Escape":
       event.preventDefault();

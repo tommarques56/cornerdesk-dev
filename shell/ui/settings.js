@@ -471,18 +471,22 @@ function renderConnectors() {
     ].filter(Boolean).join(" · ")));
     const progress = progressLine(slug);
     if (progress) text.append(progress);
-    const side = connectorSide(slug, account);
+    if (slug === "gmail" && composioCounts?.gmail_oldest) {
+      text.append(element("div", "counts", `first (oldest) message read: ${composioCounts.gmail_oldest}`));
+    }
+    const side = connectorSide(slug, name, account);
     row.append(text, side);
     cards.append(row);
   }
 }
 
-/// The live count while a sync reads: "Reading… 12 / 201", or nothing when idle.
+/// The live count while a sync reads: "Reading… 12 / 201 · back to 2019-03-12", or nothing when idle.
 function progressLine(slug) {
   const progress = syncProgress[slug];
   if (!progress) return null;
   return element("div", "states", progress.total
     ? `Reading… ${progress.step.toLocaleString()} / ${progress.total.toLocaleString()}`
+      + (progress.oldest ? ` · back to ${progress.oldest}` : "")
     : "Reading…");
 }
 
@@ -495,15 +499,16 @@ tauri.event.listen("connector-progress", ({ payload }) => {
   renderConnectorRows();
 });
 
-/// The buttons beside a connector: Sync + Disconnect when it's connected, Connect otherwise.
-function connectorSide(slug, account) {
+/// The buttons beside a connector, named after the service (Gmail, Notion, Drive): Sync + Disconnect
+/// when it's connected, Connect otherwise. Each connector has its own buttons — never a shared one.
+function connectorSide(slug, name, account) {
   const side = element("div", "side connector-side");
   const busy = syncingProvider === slug;
   if (account?.status === "active") {
-    side.append(connectorButton(busy ? "Syncing…" : "Sync", () => syncProvider(slug), busy));
+    side.append(connectorButton(busy ? `Syncing ${name}…` : `Sync ${name}`, () => syncProvider(slug), busy));
     side.append(connectorButton("Disconnect", () => disconnectProvider(slug, account), busy));
   } else {
-    side.append(connectorButton("Connect", () => connectProvider(slug), busy));
+    side.append(connectorButton(`Connect ${name}`, () => connectProvider(slug), busy));
   }
   return side;
 }
@@ -537,7 +542,10 @@ function renderConnectorRows() {
     }
     const progress = progressLine(slug);
     if (progress) text.append(progress);
-    const side = connectorSide(slug, account);
+    if (slug === "gmail" && composioCounts?.gmail_oldest) {
+      text.append(element("div", "counts", `first (oldest) message read: ${composioCounts.gmail_oldest}`));
+    }
+    const side = connectorSide(slug, name, account);
     row.append(text, side);
     rows.append(row);
   }
