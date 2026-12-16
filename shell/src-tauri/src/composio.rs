@@ -219,20 +219,36 @@ pub async fn sync_gmail(route: &Route<'_>, out: &Path, since: Option<&str>, mut 
     // The oldest message read so far (its internalDate), so the counter can show how far back the
     // reading has gone. Only shown on a full read: an incremental one starts at the newest message.
     let mut oldest: Option<u64> = None;
-    // A hundred messages in flight at once: a 36k mailbox goes from days to hours. If Gmail pushes
-    // back (rate limit), the refused ones are counted here and picked up by the next sync, which is
-    // incremental and quick — nothing is lost, it just waits its turn.
+    // Sixteen messages in flight at once. Bigger bursts (the hundred this used to run) trip the
+    // free proxy's and Composio's concurrency limits, and whole batches come back refused; sixteen
+    // keeps the mailbox moving steadily instead. A refused message is retried here — three seconds
+    // then six — before it counts as failed, so a rate limit slows the read down instead of emptying it.
     let fetches: Vec<_> = ids.iter().map(|id| {
         let id = id.clone();
-        async move { fetch_one(route, out, &id).await }
+        async move {
+            let mut attempt = 0;
+            loop {
+                match fetch_one(route, out, &id).await {
+                    answer @ Ok(_) => return answer,
+                    Err(error) if attempt < 2 => {
+                        attempt += 1;
+                        tokio::time::sleep(std::time::Duration::from_secs(3 * attempt as u64)).await;
+                        let _ = error;
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+        }
     }).collect();
-    let mut answers = futures::stream::iter(fetches).buffer_unordered(100);
+    let mut answers = futures::stream::iter(fetches).buffer_unordered(16);
     while let Some(answer) = answers.next().await {
         step += 1;
         match answer {
             Ok((true, internal)) => {
                 written += 1;
-                if let Some(when) = internal {
+                // A few messages report an internalDate of zero (or none at all); those never
+                // stand for the oldest message read, so they're left out of the comparison.
+                if let Some(when) = internal.filter(|when| *when > 946_944_000_000) {   // after 2000
                     if oldest.map_or(true, |oldest| when < oldest) {
                         oldest = Some(when);
                     }

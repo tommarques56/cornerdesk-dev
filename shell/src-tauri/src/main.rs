@@ -1285,6 +1285,12 @@ fn storage(shell: &Shell) -> Value {
 
 // MARK: Connectors (Composio)
 
+/// One Gmail read at a time: a full walk of a big mailbox now takes the better part of an hour (the
+/// read keeps a steady pace the proxy can actually serve), while the periodic check comes every
+/// fifteen minutes. Without this guard the checks would pile onto the same mailbox; with it, a check
+/// that arrives mid-read simply keeps its turn for the next one.
+static GMAIL_READ_RUNNING: AtomicBool = AtomicBool::new(false);
+
 /// Where connector content lands, beside the index.
 fn connectors_folder(shell: &Shell) -> PathBuf {
     shell.options.index_folder()
@@ -1407,11 +1413,15 @@ async fn sync_provider(app: &AppHandle, shell: &State<'_, Arc<Shell>>, provider:
     let since_file = root.join("gmail-last-sync.txt");
     let answer = match provider {
         "gmail" => {
+            if GMAIL_READ_RUNNING.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() {
+                return Ok(0);   // a read is already walking the mailbox; this one keeps its turn
+            }
             let marker = root.join("gmail-sync-in-progress.txt");
             let _ = std::fs::write(&marker, "reading");
             let since = std::fs::read_to_string(&since_file).ok()
                 .map(|text| text.trim().to_string()).filter(|text| !text.is_empty());
             let result = composio::sync_gmail(&route_for(&settings), &out, since.as_deref(), |step, total, oldest| done(step, total, oldest)).await;
+            GMAIL_READ_RUNNING.store(false, Ordering::Release);
             let _ = std::fs::remove_file(&marker);
             if let Ok((_, failed)) = &result {
                 if *failed == 0 {
@@ -1508,8 +1518,9 @@ fn start_connector_sync(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         // A read that was under way when the app last closed: say so, and the check below carries it
-        // on from where it stopped (messages already on disk are skipped).
-        if connectors_folder(&app.state()).join("gmail-sync-in-progress.txt").exists() {
+        // on from where it stopped (messages already on disk are skipped). The state is asked for as
+        // the Arc it was managed under — asking for the inner Shell finds nothing and panics.
+        if connectors_folder(&app.state::<Arc<Shell>>()).join("gmail-sync-in-progress.txt").exists() {
             set_status(&app, "Continuing the Gmail reading where it stopped…");
         }
         tokio::time::sleep(Duration::from_secs(20)).await;
