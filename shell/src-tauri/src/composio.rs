@@ -170,7 +170,7 @@ async fn proxy(route: &Route<'_>, toolkit: &str, endpoint: &str, method: &str, h
 /// "YYYY-MM-DD" date: only messages received after it are listed (a periodic check passes the date of
 /// the last one; the first read walks the whole mailbox to the oldest message). The list is paged to
 /// the end (Gmail reports up to 500 ids per page); messages already on disk are left alone, and the
-/// messages themselves are fetched twenty-four at a time. Before listing, Gmail's own count of the
+/// messages themselves are fetched a hundred at a time. Before listing, Gmail's own count of the
 /// mailbox is read (`/profile` → `messagesTotal`) and compared with what was listed, so "we have them
 /// all" is checked against the source of truth rather than assumed. Returns (written, failed): one bad
 /// message doesn't stop the sync, the next one retries it. `done` is called as progress is made, so
@@ -215,14 +215,14 @@ pub async fn sync_gmail(route: &Route<'_>, out: &Path, since: Option<&str>, mut 
     let mut written = 0;
     let mut failed = 0;
     let mut step = 0;
-    // Twenty-four messages in flight at once: Gmail allows this comfortably, and it turns a 36k
-    // mailbox from days into hours. Failed ones are counted, not retried here — the next sync
-    // (incremental, quick) picks them up.
+    // A hundred messages in flight at once: a 36k mailbox goes from days to hours. If Gmail pushes
+    // back (rate limit), the refused ones are counted here and picked up by the next sync, which is
+    // incremental and quick — nothing is lost, it just waits its turn.
     let fetches: Vec<_> = ids.iter().map(|id| {
         let id = id.clone();
         async move { fetch_one(route, out, &id).await }
     }).collect();
-    let mut answers = futures::stream::iter(fetches).buffer_unordered(24);
+    let mut answers = futures::stream::iter(fetches).buffer_unordered(100);
     while let Some(answer) = answers.next().await {
         step += 1;
         match answer {
