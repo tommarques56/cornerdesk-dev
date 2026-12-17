@@ -23,6 +23,9 @@ public enum Rules {
 
     static let docExtensions: Set<String> = [
         "txt", "text", "md", "markdown", "typ", "rtf", "docx", "doc", "odt", "html", "htm", "xlsx", "pptx", "ods", "odp",
+        // Calendar invites and contact cards are plain text, and mail carries them as attachments:
+        // left out, a search for a meeting or a person could never reach them.
+        "ics", "vcf",
     ]
 
     /// FairPlay-protected music (Apple Music downloads, iTunes Store songs bought before 2009): only the Music app can

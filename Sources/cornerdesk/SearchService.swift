@@ -583,7 +583,10 @@ func searchService(_ args: Arguments) throws -> Int32 {
         types: IndexOptions.extensions((args.lists["--exclude-ext"] ?? []).joined(separator: ",")),
         codeRoots: (args.lists["--code-root"] ?? []).map { Arguments.folderURL($0).path },
         codeSkipped: (args.lists["--code-exclude"] ?? []).map { Arguments.folderURL($0).path },
-        idleSeconds: args.values["--encoder-idle"].flatMap(Double.init) ?? 300)
+        // An hour of quiet before the encoder and the vectors go: five minutes meant every question
+        // asked after a coffee came back seconds late, the model reloading and the vectors coming
+        // back from the system, for a memory saving nobody was waiting for.
+        idleSeconds: args.values["--encoder-idle"].flatMap(Double.init) ?? 3600)
     emit(["event": "ready", "index": args.indexFolder.path])
     return service.serve()
 }
