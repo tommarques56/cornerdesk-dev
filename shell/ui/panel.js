@@ -21,6 +21,7 @@ const FILTER_OF = { Screenshots: "screenshots", Images: "images", Documents: "do
 const $ = (id) => document.getElementById(id);
 const $panel = $("panel"), $query = $("query"), $body = $("body"), $list = $("list"), $preview = $("preview");
 const $footer = $("footer"), $summary = $("summary"), $keys = $("keys"), $activity = $("activity");
+const $askToggle = $("ask-toggle");
 
 const state = {
   generation: 0,
@@ -45,6 +46,7 @@ const state = {
   caveat: null,          // why results may be incomplete right now (the shell's status.rs)
   ask: null,             // the question being answered: {tag, phase, text, sources, done, …} (null: none)
   chatModel: { installed: false },   // the chat model (Qwen3), from chat_model_state
+  askMode: false,        // the field's button switched to ask: ↩ answers the question instead of opening a result
 };
 let askCount = 0;
 let debugPending = false;
@@ -191,6 +193,23 @@ function startAsk() {
       render();
     });
 }
+
+/// The field's ask/search switch: ask mode makes ↩ answer the question (Qwen3) instead of opening a result; the
+/// bubble pops out of the button on every click, whichever way it goes.
+function toggleAskMode() {
+  state.askMode = !state.askMode;
+  $askToggle.setAttribute("aria-pressed", String(state.askMode));
+  $query.placeholder = state.askMode
+    ? "Ask about your files: “what did I pay the plumber in March?”…"
+    : "Describe it: “payment error screenshot”, “zebra in a video”…";
+  $askToggle.classList.remove("pop");
+  void $askToggle.offsetWidth;   // a reflow between the two, so the animation restarts on every click
+  $askToggle.classList.add("pop");
+  if (state.askMode) $query.focus();
+  if (state.phase !== "empty") renderFooter();
+}
+
+$askToggle.addEventListener("click", toggleAskMode);
 
 /// The chat model's one-time download, with its progress (the shell's "chat-model" events).
 function downloadChatModel() {
@@ -551,7 +570,9 @@ function renderFooter() {
   else if (state.caveat && !state.isCode) summary = state.caveat;
   else summary = `${strong} ${strong === 1 ? "result" : "results"}` + (weaker ? ` · ${weaker} weaker` : "");
   $summary.textContent = summary;
-  $keys.textContent = `↩ Open/Ask   ${MOD}↩ Show in ${FILE_MANAGER}   ␣ Preview   ${MOD}⇧␣ Slide`;
+  $keys.textContent = state.askMode
+    ? "↩ Ask   Esc Stop   (the ✦ button switches back to search)"
+    : `↩ Open/Ask   ${MOD}↩ Show in ${FILE_MANAGER}   ␣ Preview   ${MOD}⇧␣ Slide`;
 }
 
 // MARK: The big preview (Space, as Quick Look on the Mac)
@@ -656,6 +677,8 @@ document.addEventListener("keydown", (event) => {
       event.preventDefault();
       closeBig();
       if (modifier) revealSelected();
+      // Ask mode: ↩ answers the question as typed, wherever the selection is.
+      else if (state.askMode && state.text) startAsk();
       else if (state.selection === ASK) startAsk();
       else if (state.selection === WEAKER) toggleWeaker();
       else openSelected();

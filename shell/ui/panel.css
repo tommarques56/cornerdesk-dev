@@ -439,3 +439,32 @@ html, body {
 .source-chip { border: 1px solid var(--line); background: var(--chip); color: var(--text); border-radius: 999px;
                padding: 3px 10px; font-size: 12px; cursor: pointer; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .source-chip:hover { background: var(--hover); }
+
+/* The ask/search switch in the field: a bubble pops out of it on every click; while ask mode is on it keeps a
+   soft pulse, so it's clear ↩ answers questions until it's switched back. */
+.ask-toggle { flex: none; position: relative; width: 30px; height: 30px; border: 0; border-radius: 9px;
+              background: transparent; color: var(--secondary); cursor: pointer;
+              display: flex; align-items: center; justify-content: center; }
+.ask-toggle:hover { background: var(--hover); }
+.ask-toggle svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8;
+                  stroke-linecap: round; stroke-linejoin: round; }
+.ask-toggle .icon-bubble { display: none; }
+.ask-toggle[aria-pressed="true"] { color: #fff; background: linear-gradient(135deg, var(--amber), var(--ember)); }
+.ask-toggle[aria-pressed="true"] .icon-search { display: none; }
+.ask-toggle[aria-pressed="true"] .icon-bubble { display: block; }
+.ask-toggle[aria-pressed="true"]::after { content: ""; position: absolute; inset: -2px; border-radius: 11px;
+                                          pointer-events: none; animation: ask-pulse 1.8s ease-out infinite; }
+@keyframes ask-pulse { 0% { box-shadow: 0 0 0 0 rgba(242, 162, 42, 0.45); }
+                       100% { box-shadow: 0 0 0 9px rgba(242, 162, 42, 0); } }
+.bubble { position: absolute; right: -8px; top: -10px; width: 19px; height: 14px; border-radius: 7px 7px 7px 2px;
+          background: linear-gradient(135deg, var(--amber), var(--ember)); opacity: 0; pointer-events: none;
+          transform: scale(0); }
+.bubble::after { content: ""; position: absolute; left: 2px; bottom: -3px; width: 6px; height: 6px;
+                 background: inherit; clip-path: polygon(0 0, 100% 0, 0 100%); }
+.ask-toggle.pop .bubble { animation: bubble-pop 0.65s cubic-bezier(0.34, 1.56, 0.64, 1); }
+@keyframes bubble-pop {
+  0% { opacity: 0; transform: scale(0) translateY(6px); }
+  45% { opacity: 1; transform: scale(1.25) translateY(-2px); }
+  70% { opacity: 1; transform: scale(1) translateY(0); }
+  100% { opacity: 0; transform: scale(0.85) translateY(-5px); }
+}
