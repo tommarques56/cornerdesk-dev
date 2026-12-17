@@ -255,12 +255,40 @@ final class SearchService: @unchecked Sendable {   // its state is guarded by `l
     private var chatModel: LlamaChat?
     private let chatLock = NSLock()
     private var askStop = false
+    /// When the last question touched the chat model: after `chatIdleSeconds` of quiet it's released again (its
+    /// 2.5 GB of memory and GPU back), and the next question reloads it (told as "Waking Qwen3 up").
+    private var chatLastUsed = Date.distantPast
+    private let chatIdleSeconds: TimeInterval = 120
 
     /// Stops the answer in flight, at its next token: the shell asks this when a new question starts or Escape ends it.
     private func cancelAsk() {
         chatLock.lock()
         askStop = true
         chatLock.unlock()
+    }
+
+    /// The bare words of a question: question words and stop words out, so a keyword search can hit what the
+    /// question's meaning alone misses ("where is my GTA folder" → "gta folder").
+    private static let questionWords: Set<String> = [
+        // English
+        "what", "where", "when", "which", "who", "whom", "whose", "why", "how", "is", "are", "was", "were", "be",
+        "do", "does", "did", "can", "could", "should", "would", "will", "the", "a", "an", "my", "our", "your", "of",
+        "in", "on", "at", "to", "for", "with", "and", "or", "it", "its", "this", "that", "these", "those", "there",
+        // French
+        "qui", "que", "quoi", "où", "ou", "quel", "quelle", "quels", "quelles", "est", "sont", "je", "tu", "il",
+        "elle", "on", "ne", "pas", "le", "la", "les", "un", "une", "des", "du", "de", "mon", "ma", "mes", "ton",
+        "ta", "tes", "son", "sa", "ses", "pour", "avec", "dans", "sur", "sans", "c", "d", "j", "l", "s", "t", "y",
+        "en", "au", "aux", "ce", "cet", "cette", "ces", "ai", "as", "a", "ont", "fait", "peux", "peut", "vois",
+        "voir", "trouve", "trouver", "dis", "dire", "me", "m", "plus", "moins", "tout", "tous", "me",
+    ]
+
+    static func keywords(of text: String) -> String {
+        text.lowercased()
+            .split(whereSeparator: { !($0.isLetter || $0.isNumber) })
+            .map(String.init)
+            .filter { $0.count >= 2 && !questionWords.contains($0) }
+            .prefix(8)
+            .joined(separator: " ")
     }
 
     /// One question, answered over the index: the best matches retrieved exactly as a search retrieves them, their
@@ -273,21 +301,36 @@ final class SearchService: @unchecked Sendable {   // its state is guarded by `l
         guard !text.isEmpty else { throw CLIError("what should I answer?") }
         chatLock.lock()
         askStop = false
+        chatLastUsed = Date()
         chatLock.unlock()
 
         emit(["event": "ask_state", "tag": tag, "state": "searching"])
-        // Retrieval, under the service's lock as a search does it: the meaning vector when the encoder is ready.
+        // Retrieval, in three passes and merged: the question's meaning first (its vector, when the encoder is
+        // ready), then its bare words — "where is my GTA folder" embedded whole pulls in whatever reads like a
+        // question, while the words alone hit the text that says GTA — and then the paths themselves, since a
+        // folder's name answers "where is my …" even when its files hold no text (a game folder can be pictures).
+        let words = Self.keywords(of: text)
         let hits: [SearchHit] = try lock.withLock {
             let vector = self.vector(for: text, code: code)
-            if code {
-                guard let codeSearcher else { return [] }
-                return try codeSearcher.search(text, queryVector: vector, limit: 8, prefixLast: false).filter {
-                    FolderSelection.isSearched($0.path, folders: codeRoots, skipped: codeSkipped)
-                        && FileManager.default.fileExists(atPath: $0.path)
+            func search(_ text: String, _ vector: [Float]?) -> [SearchHit] {
+                if code {
+                    guard let codeSearcher else { return [] }
+                    return (try? codeSearcher.search(text, queryVector: vector, limit: 8, prefixLast: false)) ?? []
+                }
+                return (try? searcher.search(text, queryVector: vector, limit: 8, prefixLast: false)) ?? []
+            }
+            var found = search(text, vector)
+            if !words.isEmpty, words != text {
+                for hit in search(words, nil) where !found.contains(where: { $0.segmentID == hit.segmentID }) {
+                    found.append(hit)
                 }
             }
-            return try searcher.search(text, queryVector: vector, limit: 8, prefixLast: false).filter {
-                FolderSelection.isSearched($0.path, folders: roots, skipped: skipped)
+            return found.filter {
+                if code {
+                    return FolderSelection.isSearched($0.path, folders: codeRoots, skipped: codeSkipped)
+                        && FileManager.default.fileExists(atPath: $0.path)
+                }
+                return FolderSelection.isSearched($0.path, folders: roots, skipped: skipped)
                     && !types.contains(($0.path as NSString).pathExtension.lowercased())
                     && FileManager.default.fileExists(atPath: $0.path)
             }
@@ -302,6 +345,18 @@ final class SearchService: @unchecked Sendable {   // its state is guarded by `l
             passages.append("[\(sources.count + 1)] \(hit.path)\n\(cut)")
             sources.append(["path": hit.path, "kind": hit.kind.rawValue, "segment": hit.segmentID])
         }
+        // Files whose path says what was asked, for the "where is…" questions the content search can't answer.
+        var pathNames: [String] = []
+        if !words.isEmpty, !code {
+            for word in words.split(separator: " ").prefix(3) {
+                for record in ((try? store.files(pathContains: String(word), under: roots)) ?? []).prefix(6) {
+                    if !pathNames.contains(record.path) { pathNames.append(record.path) }
+                }
+            }
+        }
+        for path in pathNames.prefix(8) {
+            sources.append(["path": path, "kind": "doc", "segment": -1])
+        }
 
         let chat: LlamaChat
         do {
@@ -313,11 +368,17 @@ final class SearchService: @unchecked Sendable {   // its state is guarded by `l
         emit(["event": "ask_state", "tag": tag, "state": "generating"])
         let system = "You are CornerDesk's assistant, answering from the person's own files. Answer in the language "
             + "of the question. Use the excerpts when they hold the answer, and name the files you use by their path. "
-            + "When they don't hold it, say so plainly instead of guessing. Be brief: a few sentences, more only "
-            + "when the question asks for detail."
+            + "Each excerpt starts with the file's path — for a \"where is…\" question the paths say where things "
+            + "are, so answer from them even when the excerpt's text is about something else. When the excerpts don't "
+            + "hold it, say so plainly instead of guessing. Be brief: a few sentences, more only when the question "
+            + "asks for detail."
         var question = text
         if !passages.isEmpty {
             question += "\n\nExcerpts from the person's files:\n\n" + passages.joined(separator: "\n\n")
+        }
+        if !pathNames.isEmpty {
+            question += "\n\nFiles whose path matches the question (their content may say nothing — the path is "
+                + "the answer):\n" + pathNames.map { "- \($0)" }.joined(separator: "\n")
         }
         let answer = try chat.ask(messages: [("system", system), ("user", question)], maxTokens: 900,
                                   onToken: { piece in emit(["event": "ask_token", "tag": tag, "token": piece]) },
@@ -460,6 +521,12 @@ final class SearchService: @unchecked Sendable {   // its state is guarded by `l
                     // Events go straight to the file descriptor, so there's nothing to flush.
                     _exit(0)
                 }
+                // The chat model's memory and GPU back go again after a couple of quiet minutes; the next question
+                // reloads it (and says so). A generation in flight holds its own reference, so this never frees
+                // one mid-answer.
+                chatLock.lock()
+                if chatModel != nil, Date().timeIntervalSince(chatLastUsed) > chatIdleSeconds { chatModel = nil }
+                chatLock.unlock()
                 guard encoder != nil || searcher.vectorsLoaded, idle > idleSeconds else { return }
                 stopEncoder()
                 searcher.releaseVectors()

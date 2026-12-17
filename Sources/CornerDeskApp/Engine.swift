@@ -164,10 +164,36 @@ nonisolated final class Engine: @unchecked Sendable {
     // Any thread, under `lock`: the newest text typed, so embed-ahead requests that went stale are skipped.
     private var newestTyped: String?
 
-    // Any thread, under `chatLock`: the chat model (Qwen3), loaded once and kept between questions (reloading 2.5 GB
-    /// costs seconds).
+    // Any thread, under `chatLock`: the chat model (Qwen3), loaded only when a question needs it, and released again
+    // after `chatIdleSeconds` of quiet (its 2.5 GB of memory and GPU back; the next question reloads it, told as
+    // "Waking Qwen3 up"). Never loaded at startup.
     private var chat: LlamaChat?
     private let chatLock = NSLock()
+    private var chatLastUsed = Date.distantPast
+    private var chatUnload: DispatchWorkItem?
+    private let chatIdleSeconds: TimeInterval = 120
+
+    /// The question's bare words: question words and stop words out, so a keyword search can hit what the question's
+    /// meaning alone misses ("where is my GTA folder" → "gta folder"). The search service keeps its own copy.
+    private static let questionWords: Set<String> = [
+        "what", "where", "when", "which", "who", "whom", "whose", "why", "how", "is", "are", "was", "were", "be",
+        "do", "does", "did", "can", "could", "should", "would", "will", "the", "a", "an", "my", "our", "your", "of",
+        "in", "on", "at", "to", "for", "with", "and", "or", "it", "its", "this", "that", "these", "those", "there",
+        "qui", "que", "quoi", "où", "ou", "quel", "quelle", "quels", "quelles", "est", "sont", "je", "tu", "il",
+        "elle", "on", "ne", "pas", "le", "la", "les", "un", "une", "des", "du", "de", "mon", "ma", "mes", "ton",
+        "ta", "tes", "son", "sa", "ses", "pour", "avec", "dans", "sur", "sans", "c", "d", "j", "l", "s", "t", "y",
+        "en", "au", "aux", "ce", "cet", "cette", "ces", "ai", "as", "a", "ont", "fait", "peux", "peut", "vois",
+        "voir", "trouve", "trouver", "dis", "dire", "me", "m", "plus", "moins", "tout", "tous",
+    ]
+
+    static func keywords(of text: String) -> String {
+        text.lowercased()
+            .split(whereSeparator: { !($0.isLetter || $0.isNumber) })
+            .map(String.init)
+            .filter { $0.count >= 2 && !questionWords.contains($0) }
+            .prefix(8)
+            .joined(separator: " ")
+    }
 
     // Any thread, under `lock`
     private let lock = NSLock()
@@ -929,9 +955,31 @@ nonisolated final class Engine: @unchecked Sendable {
         let questionText = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !questionText.isEmpty else { throw AskError.emptyQuestion }
         onState("searching")
+        chatLock.lock()
+        chatLastUsed = Date()
+        chatLock.unlock()
         let vector = await embedQuery(questionText, code: code)
         guard !isCancelled() else { throw CancellationError() }
-        let hits = await search(questionText, vector: vector, prefixLast: false, limit: 8, code: code)
+        // Retrieval, in two passes and merged: the question's meaning first (its vector), then its bare words —
+        // "where is my GTA folder" embedded whole pulls in whatever reads like a question, while the words alone
+        // hit the paths and text that say GTA.
+        var hits = await search(questionText, vector: vector, prefixLast: false, limit: 8, code: code)
+        let words = Self.keywords(of: questionText)
+        if !words.isEmpty, words != questionText {
+            for hit in await search(words, vector: nil, prefixLast: false, limit: 8, code: code)
+            where !hits.contains(where: { $0.segmentID == hit.segmentID }) {
+                hits.append(hit)
+            }
+        }
+        // Files whose path says what was asked, for the "where is…" questions the content search can't answer.
+        var pathNames: [String] = []
+        if !words.isEmpty, !code {
+            for word in words.split(separator: " ").prefix(3) {
+                for path in await paths(matching: String(word)) where !pathNames.contains(path) {
+                    pathNames.append(path)
+                }
+            }
+        }
         // The passages to answer from: the best match of each file, cut to what fits the context beside the question.
         var passages: [String] = []
         var sources: [AskAnswer.Source] = []
@@ -942,6 +990,9 @@ nonisolated final class Engine: @unchecked Sendable {
             passages.append("[\(sources.count + 1)] \(hit.path)\n\(cut)")
             sources.append(AskAnswer.Source(path: hit.path, kind: hit.kind.rawValue, segment: hit.segmentID))
         }
+        for path in pathNames.prefix(8) {
+            sources.append(AskAnswer.Source(path: path, kind: "doc", segment: -1))
+        }
         guard !isCancelled() else { throw CancellationError() }
         guard LlamaChatModels.locate() != nil else { throw AskError.modelMissing }
         let (answer, stopped): (String, Bool) = try await withCheckedThrowingContinuation { continuation in
@@ -951,11 +1002,18 @@ nonisolated final class Engine: @unchecked Sendable {
                     onState("generating")
                     let system = "You are CornerDesk's assistant, answering from the person's own files. Answer in "
                         + "the language of the question. Use the excerpts when they hold the answer, and name the "
-                        + "files you use by their path. When they don't hold it, say so plainly instead of guessing. "
-                        + "Be brief: a few sentences, more only when the question asks for detail."
+                        + "files you use by their path. Each excerpt starts with the file's path — for a \"where "
+                        + "is…\" question the paths say where things are, so answer from them even when the "
+                        + "excerpt's text is about something else. When the excerpts don't hold it, say so plainly "
+                        + "instead of guessing. Be brief: a few sentences, more only when the question asks for "
+                        + "detail."
                     var asked = questionText
                     if !passages.isEmpty {
                         asked += "\n\nExcerpts from the person's files:\n\n" + passages.joined(separator: "\n\n")
+                    }
+                    if !pathNames.isEmpty {
+                        asked += "\n\nFiles whose path matches the question (their content may say nothing — the "
+                            + "path is the answer):\n" + pathNames.map { "- \($0)" }.joined(separator: "\n")
                     }
                     let messages: [(role: String, content: String)] = [("system", system), ("user", asked)]
                     let answer = try chat.ask(messages: messages, maxTokens: 900, onToken: onToken,
@@ -966,7 +1024,37 @@ nonisolated final class Engine: @unchecked Sendable {
                 }
             }
         }
+        scheduleChatUnload()
         return AskAnswer(answer: answer, sources: sources, stopped: stopped)
+    }
+
+    /// Files whose path contains `keyword` (case-insensitive), under the chosen folders: for "where is my …"
+    /// questions, where a folder's name is the answer and its files may hold no text to search.
+    func paths(matching keyword: String) async -> [String] {
+        await withCheckedContinuation { continuation in
+            searchQueue.async { [self] in
+                let roots = lock.withLock { self.roots }
+                let found = (try? searchStore.files(pathContains: keyword, under: roots)) ?? []
+                continuation.resume(returning: found.prefix(6).map(\.path))
+            }
+        }
+    }
+
+    /// The chat model goes again `chatIdleSeconds` after the last question; a new question cancels the scheduled
+    /// release. A generation still running holds its own strong reference, so the model is never freed mid-answer.
+    private func scheduleChatUnload() {
+        chatLock.lock()
+        chatUnload?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.chatLock.lock()
+            if Date().timeIntervalSince(self.chatLastUsed) > self.chatIdleSeconds - 10 { self.chat = nil }
+            self.chatUnload = nil
+            self.chatLock.unlock()
+        }
+        chatUnload = item
+        chatLock.unlock()
+        DispatchQueue.global().asyncAfter(deadline: .now() + chatIdleSeconds, execute: item)
     }
 
     /// The chat model, loaded once and kept (a reload of 2.5 GB costs seconds); the first question pays the load,

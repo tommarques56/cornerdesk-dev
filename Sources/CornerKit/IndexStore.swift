@@ -249,6 +249,25 @@ public final class IndexStore {
         return out
     }
 
+    /// Files whose path contains `keyword` (case-insensitive), under `roots`: for answering "where is my …"
+    /// questions, where a folder's name is the answer and its files may hold no text to search (a game folder
+    /// can be nothing but pictures).
+    public func files(pathContains keyword: String, under roots: [String]) throws -> [FileRecord] {
+        var out: [FileRecord] = []
+        var seen = Set<Int64>()
+        let pattern = "%\(keyword.lowercased())%"
+        for root in roots where !roots.contains(where: { FolderSelection.isInside(root, $0) }) {
+            for range in Self.pathRanges(under: root) {
+                try db.query("SELECT \(Self.fileColumns) FROM files WHERE path >= ? AND path < ? AND lower(path) LIKE ?",
+                             [.text(range.from), .text(range.to), .text(pattern)]) { row in
+                    let record = Self.record(row)
+                    if seen.insert(record.id).inserted { out.append(record) }
+                }
+            }
+        }
+        return out
+    }
+
     /// Adds a file (pending) and returns its id.
     @discardableResult
     public func insert(_ file: Candidate) throws -> Int64 {
