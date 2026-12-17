@@ -1,6 +1,6 @@
 //! Copying a result as a file (Ctrl+C), to paste in a file manager, a mail or a chat: the system's file list on Windows
 //! (CF_HDROP, as Explorer's own Copy), GNOME's and the freedesktop file targets on Linux (Files, Dolphin and the rest take
-//! one of them), with the path as text besides.
+//! one of them), the file as a file URL on macOS (Finder, Mail and the rest take one), with the path as text besides.
 
 use std::path::Path;
 
@@ -71,7 +71,39 @@ pub fn copy_file(window: &tauri::WebviewWindow, path: &Path) -> Result<(), Strin
         .map_err(|error| error.to_string())
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+/// The Mac's pasteboard: the file as a file URL, its path as text beside — the two things the Linux copy puts there.
+#[cfg(target_os = "macos")]
+pub fn copy_file(_: &tauri::WebviewWindow, path: &Path) -> Result<(), String> {
+    use objc::runtime::Object;
+    use objc::{msg_send, sel, sel_impl};
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    let c_path = CString::new(path.as_os_str().as_bytes()).map_err(|_| "the path holds a NUL".to_string())?;
+    let c_text = CString::new(path.display().to_string()).map_err(|_| "the path holds a NUL".to_string())?;
+    // SAFETY: messages on the system's own classes; the pasteboard keeps what it is given.
+    unsafe {
+        let pasteboard_class = objc::runtime::Class::get("NSPasteboard").ok_or("no NSPasteboard")?;
+        let pasteboard: *mut Object = msg_send![pasteboard_class, generalPasteboard];
+        let _: () = msg_send![pasteboard, clearContents];
+        let ns_url_class = objc::runtime::Class::get("NSURL").ok_or("no NSURL")?;
+        let file_url: *mut Object = msg_send![ns_url_class, fileURLWithPath: c_path.as_ptr()];
+        if file_url.is_null() {
+            return Err("the path isn't a file".into());
+        }
+        let ns_string_class = objc::runtime::Class::get("NSString").ok_or("no NSString")?;
+        let text: *mut Object = msg_send![ns_string_class, stringWithUTF8String: c_text.as_ptr()];
+        let ns_array_class = objc::runtime::Class::get("NSArray").ok_or("no NSArray")?;
+        let objects: [*mut Object; 2] = [file_url, text];
+        let array: *mut Object = msg_send![ns_array_class, arrayWithObjects: objects.as_ptr() count: 2];
+        let written: bool = msg_send![pasteboard, writeObjects: array];
+        if !written {
+            return Err("the clipboard didn't take the file".into());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn copy_file(_: &tauri::WebviewWindow, _: &Path) -> Result<(), String> {
-    Err("the shell copies files on Windows and Linux (on a Mac, the CornerDesk app does)".into())
+    Err("copying a result as a file isn't available on this system".into())
 }

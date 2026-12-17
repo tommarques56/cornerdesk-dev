@@ -31,6 +31,10 @@ tauri-plugin-updater = "2.13.3"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# The Mac's pasteboard (copying a result as a file) and Launch Services (the default app a result opens in).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc = "0.2"
+
 # A job object that ends the helpers with the shell, the taskbar's theme for the tray icon, and the local time for set
 # hours (already in Tauri's build on Windows).
 [target.'cfg(windows)'.dependencies]

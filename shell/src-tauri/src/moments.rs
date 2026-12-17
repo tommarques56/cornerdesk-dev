@@ -7,6 +7,16 @@ use std::path::{Path, PathBuf};
 /// can't (the caller opens it plainly).
 pub fn open_at(path: &str, page: Option<u32>, seconds: Option<f64>) -> bool {
     let Some(program) = default_app(path) else { return false };
+    // IINA takes a video's start time over its URL scheme, not its command line (the Mac app's iinaLink).
+    #[cfg(target_os = "macos")]
+    if let (Some(seconds), Some(name)) = (seconds, program.file_stem()) {
+        if name.to_string_lossy().eq_ignore_ascii_case("iina") {
+            if let Some(link) = iina_link(path, seconds) {
+                let _ = std::process::Command::new("open").arg(link).spawn();
+                return true;
+            }
+        }
+    }
     let Some(args) = arguments(&program, path, page, seconds) else { return false };
     match crate::launch::start(&program, &args) {
         Ok(()) => true,
@@ -72,9 +82,47 @@ fn default_app(path: &str) -> Option<PathBuf> {
     (result == 0 && length > 1).then(|| PathBuf::from(String::from_utf16_lossy(&buffer[..length as usize - 1])))
 }
 
-#[cfg(not(any(target_os = "linux", windows)))]
+/// The IINA link that opens `path` at `seconds`: its scheme's own two items, url then mpv_start (the Mac app's).
+#[cfg(target_os = "macos")]
+fn iina_link(path: &str, seconds: f64) -> Option<String> {
+    let file = tauri::Url::from_file_path(path).ok()?;
+    let mut link = tauri::Url::parse("iina://open").ok()?;
+    link.query_pairs_mut().append_pair("url", file.as_str()).append_pair("mpv_start", &format!("{seconds:.1}"));
+    Some(link.to_string())
+}
+
+/// The default app for `path` on macOS: Launch Services' choice, through NSWorkspace.
+#[cfg(target_os = "macos")]
+fn default_app(path: &str) -> Option<PathBuf> {
+    use objc::runtime::Object;
+    use objc::{msg_send, sel, sel_impl};
+    use std::ffi::CString;
+    let c_path = CString::new(path).ok()?;
+    // SAFETY: messages on the system's own classes; every object is one the system just made or keeps.
+    unsafe {
+        let ns_url_class = objc::runtime::Class::get("NSURL")?;
+        let file_url: *mut Object = msg_send![ns_url_class, fileURLWithPath: c_path.as_ptr()];
+        if file_url.is_null() {
+            return None;
+        }
+        let workspace_class = objc::runtime::Class::get("NSWorkspace")?;
+        let workspace: *mut Object = msg_send![workspace_class, sharedWorkspace];
+        let app_url: *mut Object = msg_send![workspace, URLForApplicationToOpenURL: file_url];
+        if app_url.is_null() {
+            return None;
+        }
+        let app_path: *mut Object = msg_send![app_url, path];
+        let utf8: *const std::os::raw::c_char = msg_send![app_path, UTF8String];
+        if utf8.is_null() {
+            return None;
+        }
+        Some(PathBuf::from(std::ffi::CStr::from_ptr(utf8).to_string_lossy().into_owned()))
+    }
+}
+
+#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
 fn default_app(_: &str) -> Option<PathBuf> {
-    None   // the shell is only tried out on a Mac, where the CornerDesk app opens at the page or moment itself
+    None
 }
 
 #[cfg(test)]

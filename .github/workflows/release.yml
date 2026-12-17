@@ -1,14 +1,12 @@
 # Builds CornerDesk for the three platforms at every published release and attaches the packages to it: the Mac DMG, the
-# Windows installer, and the Linux .deb and AppImage — built exactly as packages.yml builds them by hand (that workflow
-# stays for rebuilding any ref and for the install-and-launch checks). Also by hand for a tag that has a release:
-# `gh workflow run release.yml -f tag=v1.2.3`.
+# Windows installer, and the Linux .deb and AppImage. All three are the same app: the Tauri shell (shell/) over
+# CornerDesk's helper — Windows and Linux have always run it, and so does macOS now. Also by hand for a tag that has a
+# release: `gh workflow run release.yml -f tag=v1.2.3`.
 #
-# The Mac DMG is signed with a Developer ID, notarized and stapled (scripts/release.sh) when the repository's secrets
-# hold all of: MACOS_CERTIFICATE (a base64 .p12), MACOS_CERTIFICATE_PASSWORD, MACOS_SIGN_IDENTITY (the
-# "Developer ID Application: …" name), APPLE_ID, APPLE_APP_PASSWORD (an app-specific password) and APPLE_TEAM_ID.
-# Without them the DMG is built ad-hoc — for testing, not for distribution; homebrew.yml refuses an unsigned DMG, so the
-# cask simply doesn't move. The Windows installer and the AppImage sign for updates when TAURI_SIGNING_PRIVATE_KEY and
-# TAURI_SIGNING_PRIVATE_KEY_PASSWORD are set (as in packages.yml).
+# The packages sign for in-app updates when TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD are set
+# (as in packages.yml). The Mac DMG is ad-hoc signed; Tauri reads its Apple signing environment (APPLE_CERTIFICATE,
+# APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY, APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID) and signs and notarizes
+# with a Developer ID when that's set.
 name: Release builds
 
 on:
@@ -25,8 +23,9 @@ permissions:
 
 jobs:
   macos:
-    # The app, in a DMG: signed, notarized and stapled by scripts/release.sh when the signing secrets are set, ad-hoc
-    # otherwise. Built like ci.yml does (the same Xcode 26 runner), with the same Vendor/llama cache.
+    # The same app Windows and Linux run (the Tauri shell), in a DMG: scripts/package-macos.sh builds the helper, puts
+    # it under the app's Resources, and bundles. Ad-hoc signed, as every release here is; Tauri reads its Apple signing
+    # environment when that's set, and signs and notarizes with it.
     runs-on: macos-26
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -36,67 +35,23 @@ jobs:
         with:
           path: Vendor/llama
           key: llama-macos-${{ hashFiles('scripts/build-llama.sh') }}
-      - name: Signing keychain
-        # With the Developer ID secrets: a keychain holding the certificate, and a notarytool profile built from the
-        # Apple ID secrets. Without them CORNERDESK_SIGN stays no and the build below stays ad-hoc (see the top of
-        # this file). The check is in the script, not in an if: since the secrets context isn't valid there.
+      - name: Build the app and the DMG
         env:
-          CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
-          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
-          SIGN_ID: ${{ secrets.MACOS_SIGN_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          if [[ -z "${CERTIFICATE:-}" || -z "${SIGN_ID:-}" ]]; then
-            echo "No Developer ID certificate (or identity) in the repository's secrets: the DMG will be ad-hoc"
-            echo "CORNERDESK_SIGN=no" >> "$GITHUB_ENV"
-            exit 0
-          fi
-          echo "CORNERDESK_SIGN=yes" >> "$GITHUB_ENV"
-          keychain="$RUNNER_TEMP/build.keychain-db"
-          password=$(openssl rand -base64 24)
-          security create-keychain -p "$password" "$keychain"
-          security set-keychain-settings -lut 21600 "$keychain"   # unlocked for the whole build
-          security unlock-keychain -p "$password" "$keychain"
-          echo "$CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
-          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$CERTIFICATE_PASSWORD" \
-            -T /usr/bin/codesign -T /usr/bin/security -T /usr/bin/productsign
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain"
-          security default-keychain -s "$keychain"
-          security list-keychain -d user -s "$keychain" "$HOME/Library/Keychains/login.keychain-db"
-          rm "$RUNNER_TEMP/certificate.p12"
-          xcrun notarytool store-credentials cornerdesk-ci \
-            --apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID"
-      - name: Build and package the DMG
-        env:
-          SIGN_ID: ${{ secrets.MACOS_SIGN_IDENTITY }}
-          NOTARY_PROFILE: cornerdesk-ci
-        run: |
-          if [[ "${CORNERDESK_SIGN:-}" == yes ]]; then
-            # Signed with the Developer ID and the hardened runtime, notarized and stapled, in a DMG: all of that is
-            # scripts/release.sh. Output: build.noindex/release/CornerDesk-<version>.dmg
-            scripts/release.sh
-          else
-            # No signing secrets: an ad-hoc build and a plain DMG, for testing. Gatekeeper will ask before opening it.
-            RELEASE=1 ./build.sh
-            VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" Resources/Info.plist)
-            mkdir -p build.noindex/release
-            stage=$(mktemp -d)
-            ditto build.noindex/CornerDesk.app "$stage/CornerDesk.app"
-            ln -s /Applications "$stage/Applications"
-            hdiutil create -quiet -volname "CornerDesk" -srcfolder "$stage" -fs HFS+ -format ULFO \
-              -ov "build.noindex/release/CornerDesk-$VERSION.dmg"
-            rm -rf "$stage"
-          fi
+          scripts/build-llama.sh
+          scripts/package-macos.sh
       - name: Attach to the release
         env:
           TAG: ${{ github.event.release.tag_name || inputs.tag }}
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view "$TAG" > /dev/null || { echo "::error::no release $TAG to attach to"; exit 1; }
-          gh release upload "$TAG" build.noindex/release/*.dmg --clobber
-
+          shopt -s nullglob
+          files=(shell/src-tauri/target/release/bundle/dmg/*.dmg)
+          [[ ${#files[@]} -gt 0 ]] || { echo "::error::no DMG built"; exit 1; }
+          gh release upload "$TAG" "${files[@]}" --clobber
   linux:
     # The .deb and the AppImage, built in the same Ubuntu 22.04 container as packages.yml, so the binaries ask for
     # glibc 2.35 at most and start on Ubuntu 22.04, Debian 12, Mint 21 and anything newer.

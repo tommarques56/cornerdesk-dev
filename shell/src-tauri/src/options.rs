@@ -7,7 +7,8 @@ use std::path::PathBuf;
 pub const DEFAULT_HOTKEY: &str = "CommandOrControl+Shift+Space";
 
 pub struct Options {
-    /// CornerDesk's helper, `cornerdesk` (default: beside this program, where the installers put it).
+    /// CornerDesk's helper, `cornerdesk` (default: beside this program, in the installers' helper folder, or under
+    /// the .app's Resources).
     pub helper: PathBuf,
     /// The index folder. None: the helper's own default (%LOCALAPPDATA%\CornerDesk\index on Windows,
     /// ~/.local/share/cornerdesk/index on Linux).
@@ -106,10 +107,6 @@ impl Options {
                 _ => return Err(format!("unknown argument {arg}")),
             }
         }
-        // On a Mac the shell is only tried out: the helper's default index there is the Mac app's.
-        if cfg!(target_os = "macos") && options.index.is_none() {
-            return Err("pass --index: on a Mac the default index belongs to the CornerDesk app".into());
-        }
         Ok(options)
     }
 }
@@ -123,6 +120,11 @@ impl Options {
         if cfg!(windows) {
             return std::env::var_os("LOCALAPPDATA").map(|local| PathBuf::from(local).join("CornerDesk").join("index"));
         }
+        if cfg!(target_os = "macos") {
+            // The index the CornerDesk app used (AppPaths.defaultIndex): the same file, so a switch keeps what's there.
+            return std::env::var_os("HOME")
+                .map(|home| PathBuf::from(home).join("Library/Application Support/CornerDesk/index.noindex"));
+        }
         let data = std::env::var_os("XDG_DATA_HOME").filter(|value| !value.is_empty()).map(PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")));
         data.map(|data| data.join("cornerdesk").join("index"))
@@ -130,14 +132,20 @@ impl Options {
 }
 
 /// The helper in the `helper` folder beside this program (Windows: "CornerDesk.exe" and "cornerdesk.exe" can't share a folder),
-/// or where the Linux packages put it (lib/CornerDesk/helper beside their bin folder), else beside this program.
+/// where the Linux packages put it (lib/CornerDesk/helper beside their bin folder), or — in the .app — under Resources
+/// (Contents/Resources/helper: "cornerdesk" and the app's own "CornerDesk" can't share Contents/MacOS either).
 fn default_helper() -> PathBuf {
     let name = if cfg!(windows) { "cornerdesk.exe" } else { "cornerdesk" };
     let Some(folder) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(PathBuf::from)) else {
         return PathBuf::from(name);
     };
-    [folder.join("helper").join(name), folder.join("../lib/CornerDesk/helper").join(name)]
-        .into_iter()
+    let mut places = Vec::new();
+    if cfg!(target_os = "macos") {
+        places.push(folder.join("../Resources/helper").join(name));
+    }
+    places.push(folder.join("helper").join(name));
+    places.push(folder.join("../lib/CornerDesk/helper").join(name));
+    places.into_iter()
         .find(|helper| helper.is_file())
         .unwrap_or_else(|| folder.join(name))
 }
