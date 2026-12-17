@@ -280,6 +280,10 @@ final class SearchService: @unchecked Sendable {   // its state is guarded by `l
         "ta", "tes", "son", "sa", "ses", "pour", "avec", "dans", "sur", "sans", "c", "d", "j", "l", "s", "t", "y",
         "en", "au", "aux", "ce", "cet", "cette", "ces", "ai", "as", "a", "ont", "fait", "peux", "peut", "vois",
         "voir", "trouve", "trouver", "dis", "dire", "me", "m", "plus", "moins", "tout", "tous", "me",
+        // The question's own frame words: left in, they drag the keyword search toward whatever
+        // mentions a time or a duration ("combien temps dure …" was ranking insurance contracts
+        // over the document the question named).
+        "combien", "comment", "pourquoi", "temps", "dure", "durer", "pendant", "depuis", "quelque",
     ]
 
     static func keywords(of text: String) -> String {
@@ -319,10 +323,23 @@ final class SearchService: @unchecked Sendable {   // its state is guarded by `l
                 }
                 return (try? searcher.search(text, queryVector: vector, limit: 8, prefixLast: false)) ?? []
             }
-            var found = search(text, vector)
-            if !words.isEmpty, words != text {
-                for hit in search(words, nil) where !found.contains(where: { $0.segmentID == hit.segmentID }) {
-                    found.append(hit)
+            // The two passes interleaved, not appended: word matches appended after all the meaning
+            // matches never made it into the passages — a question whose meaning leans toward the
+            // wrong files (a fee question pulling every fee document at once) was answered from
+            // those alone. Interleaved, the words that name the question stand a chance beside the
+            // meaning that frames it.
+            let meaningHits = search(text, vector)
+            let wordHits = (!words.isEmpty && words != text) ? search(words, nil) : []
+            var found: [SearchHit] = []
+            for index in 0..<Swift.max(meaningHits.count, wordHits.count) {
+                if index < meaningHits.count {
+                    found.append(meaningHits[index])
+                }
+                if index < wordHits.count {
+                    let hit = wordHits[index]
+                    if !found.contains(where: { $0.segmentID == hit.segmentID }) {
+                        found.append(hit)
+                    }
                 }
             }
             return found.filter {

@@ -78,6 +78,19 @@ public final class LlamaChat: @unchecked Sendable {   // one generation at a tim
 
         let prompt = try template(messages)
         var tokens = try tokenize(prompt)
+        // With CORNERDESK_LOG_PROMPT set, the prompt's head and tail go to a file beside the answer:
+        // what the model was actually shown, when an answer comes back sideways.
+        if ProcessInfo.processInfo.environment["CORNERDESK_LOG_PROMPT"] == "1" {
+            let dump = "\n=== prompt: \(prompt.count) chars, \(tokens.count) tokens ===\nHEAD: \(prompt.prefix(400))\nTAIL: \(prompt.suffix(400))\n"
+            let path = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("cornerdesk-prompt.log")
+            if let data = dump.data(using: .utf8) {
+                if let handle = try? FileHandle(forWritingTo: path) {
+                    handle.seekToEndOfFile(); handle.write(data); try? handle.close()
+                } else {
+                    try? data.write(to: path)
+                }
+            }
+        }
         guard !tokens.isEmpty else { throw WorkerError.failed("the question tokenized to nothing") }
         // Leave room for the answer inside the context.
         let room = max(64, Int(llama_n_ctx(context)) - tokens.count - 8)
@@ -112,7 +125,9 @@ public final class LlamaChat: @unchecked Sendable {   // one generation at a tim
             guard llama_decode(context, batch) == 0 else { throw WorkerError.failed("llama_decode failed mid-answer") }
             made += 1
         }
-        return answer
+        // A last pass over the whole answer: whatever <|…|> slipped through the piece-by-piece
+        // removal never reaches the person.
+        return Self.drain(answer).show
     }
 
     /// `text` with every <|…|> special-token passage removed: what can be shown now, and the tail to hold back
