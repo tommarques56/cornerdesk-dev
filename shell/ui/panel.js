@@ -122,7 +122,7 @@ function failed(error) {
 
 function rowIDs() {
   return [
-    ...(state.text ? [ASK] : []),
+    ASK,
     ...state.groups.flatMap((group) => group.rows.map((hit) => hit.path)),
     ...(state.weaker.length ? [WEAKER] : []),
     ...(state.showWeaker ? state.weaker.map((hit) => hit.path) : []),
@@ -141,7 +141,8 @@ function askRow() {
   const title = element("div", "row-title");
   title.append(element("span", "name", "Ask CornerDesk"));
   const sub = element("div", "row-sub");
-  sub.textContent = state.text;
+  // The question as typed, or a hint before anything is typed: the row is there from the panel's first frame.
+  sub.textContent = state.text || "Ask about your files — type a question, then ↩";
   text.append(title, sub);
   item.append(icon, text);
   item.onclick = () => {
@@ -154,7 +155,12 @@ function askRow() {
 }
 
 function startAsk() {
-  if (!state.text || state.ask) return;
+  if (state.ask) return;
+  if (!state.text) {
+    // Nothing typed yet: the row is a doorway — put the cursor back in the field.
+    $query.focus();
+    return;
+  }
   if (!state.chatModel.installed) {
     // Qwen3 isn't on this computer yet: offer its one-time download (about 2.5 GB) instead of answering.
     state.ask = { tag: null, phase: "model", text: "", sources: [], done: true, missing: true };
@@ -356,13 +362,10 @@ function render() {
 function renderList() {
   $list.replaceChildren();
   const nothing = !state.strong.length && !state.weaker.length;
-  // The ask row stays even with no results: a question can be answered even where nothing matches well.
-  if (nothing && !state.text) {
-    $list.hidden = true;
-    return;
-  }
+  // The ask row leads, always — even before anything is typed, and even with no results (a question can be
+  // answered where nothing matches well).
   $list.hidden = false;
-  if (state.text) $list.append(askRow());
+  $list.append(askRow());
   if (nothing) return;
   for (const group of state.groups) {
     $list.append(element("div", "group-title", group.title));
