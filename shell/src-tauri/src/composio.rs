@@ -251,9 +251,12 @@ pub async fn sync_gmail(route: &Route<'_>, out: &Path, since: Option<&str>, mut 
     // The oldest message read so far (its internalDate), so the counter can show how far back the
     // reading has gone. Only shown on a full read: an incremental one starts at the newest message.
     let mut oldest: Option<u64> = None;
-    // Three batches refused in a row mean the sandbox route is broken for good; the rest of the
-    // mailbox then goes the old way, one message per call.
+    // Three batches refused in a row mean the sandbox has gone wrong: a cell that outlived the
+    // answer it was given keeps the kernel busy forever, and every later call waits behind it. The
+    // kernel is killed through the bash tool (Composio raises a fresh one on the next call) and the
+    // read starts over on it; only when that twice fails does the mailbox go the old way.
     let mut refused = 0;
+    let mut resets = 0;
     let mut fallback = false;
     for chunk in missing.chunks(BATCH) {
         if fallback {
@@ -288,7 +291,15 @@ pub async fn sync_gmail(route: &Route<'_>, out: &Path, since: Option<&str>, mut 
                 refused += 1;
                 eprintln!("cornerdesk-shell: a batch of {} Gmail messages couldn't be read: {error}", chunk.len());
                 if refused >= 3 {
-                    fallback = true;
+                    if resets < 2 {
+                        resets += 1;
+                        refused = 0;
+                        eprintln!("cornerdesk-shell: the sandbox looks stuck; killing its kernel so a fresh one takes over");
+                        reset_sandbox(route).await;
+                        tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+                    } else {
+                        fallback = true;
+                    }
                 }
             }
         }
@@ -309,6 +320,18 @@ pub async fn sync_gmail(route: &Route<'_>, out: &Path, since: Option<&str>, mut 
         eprintln!("cornerdesk-shell: gmail sync finished with {failed} unreadable messages (retried next time)");
     }
     Ok((written, failed))
+}
+
+/// The sandbox kernel runs one cell at a time; a cell that outlived the answer it was given keeps
+/// every later call waiting behind it forever. The bash tool is a way in beside the kernel: it
+/// kills the kernel process, and Composio raises a fresh one on the next workbench call.
+async fn reset_sandbox(route: &Route<'_>) {
+    let command = "pid=$(ps aux | grep ipykernel_launcher | grep -v grep | awk '{print $2}' | head -1); if [ -n \"$pid\" ]; then sudo -n kill -9 \"$pid\" && echo killed; else echo no-kernel; fi";
+    match call_tool(route, "COMPOSIO_REMOTE_BASH_TOOL", json!({"command": command})).await {
+        Ok(data) => eprintln!("cornerdesk-shell: sandbox reset: {}",
+            data.pointer("/stdout").and_then(Value::as_str).unwrap_or_default().trim()),
+        Err(error) => eprintln!("cornerdesk-shell: the sandbox reset couldn't be done: {error}"),
+    }
 }
 
 /// The old way, kept as the fallback: one call per message, sixteen in flight, each retried twice.
@@ -436,7 +459,7 @@ def safe(name):
 meta = {}
 counts = {"w": 0, "a": 0}
 errors = []
-budget = {"bytes": 60000000}
+budget = {"bytes": 25000000}
 t0 = time.time()
 def grab(mid):
     try:
@@ -451,11 +474,10 @@ def grab(mid):
                 found.append((x["filename"], b["attachmentId"], b["size"]))
             for c in x.get("parts", []): walk(c)
         walk(p)
-        # Every attachment travels in the batch now: the sandbox downloads straight from Gmail and
-        # the bundle leaves over a signed mount link, so there is no slow upload to wedge anything.
-        # What keeps a cell honest is the time and bundle budgets below: a message whose attachments
-        # don't fit waits for a later batch instead of stalling this one.
-        pending = [(fn, aid, size) for fn, aid, size in found if size <= 25000000]
+        # Small attachments travel in the batch; a big download in flight can outlast the proxy's
+        # patience and wedge the sandbox for every call behind it, so the big ones stay out and the
+        # attachment pass below takes them one message at a time.
+        pending = [(fn, aid, size) for fn, aid, size in found if size <= 1500000]
         # A message whose small attachments can't come down inside the time or the bundle budget
         # keeps its text file unwritten on purpose: it stays "left to read" and a later batch takes
         # it whole.
@@ -562,9 +584,9 @@ fn unpack_batch(bundle: &str, out: &Path) -> Result<(usize, Option<u64>), String
 /// The attachments the messages hold, written under `out/attachments/<message-id>/` so the indexer
 /// reads them like any other file. Only the messages that hold attachments are listed (`has:
 /// attachment`), and each is asked for in a slim shape (filenames, sizes, attachment ids) that always
-/// comes back inline. What Composio can answer whole comes down as a file; a big attachment is saved
-/// to Composio's own sandbox and its answer comes back truncated — those are counted as too big
-/// rather than fetched again and again. `since` works as in sync_gmail. Returns (written, too_big).
+/// comes back inline; the files missing on disk then come down one message at a time through a
+/// sandbox cell (see fetch_attachments), however big they are. `since` works as in sync_gmail.
+/// Returns (written, left behind).
 pub async fn sync_gmail_attachments(route: &Route<'_>, out: &Path, since: Option<&str>, mut done: impl FnMut(usize, usize)) -> Result<(usize, usize), String> {
     let dir = out.join("attachments");
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
@@ -617,11 +639,25 @@ pub async fn sync_gmail_attachments(route: &Route<'_>, out: &Path, since: Option
         }
     }).collect();
     let mut answers = futures::stream::iter(fetches).buffer_unordered(8);
+    // A stuck sandbox refuses message after message; after six in a row the kernel is killed (as in
+    // the text read) and the pass carries on with the fresh one.
+    let mut streak = 0;
+    let mut resets = 0;
     while let Some(answer) = answers.next().await {
         step += 1;
         match answer {
-            Ok((w, big)) => { written += w; too_big += big; }
-            Err(error) => eprintln!("cornerdesk-shell: a message's attachments couldn't be read: {error}"),
+            Ok((w, big)) => { written += w; too_big += big; streak = 0; }
+            Err(error) => {
+                eprintln!("cornerdesk-shell: a message's attachments couldn't be read: {error}");
+                streak += 1;
+                if streak >= 6 && resets < 2 {
+                    resets += 1;
+                    streak = 0;
+                    eprintln!("cornerdesk-shell: the sandbox looks stuck; killing its kernel so a fresh one takes over");
+                    reset_sandbox(route).await;
+                    tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+                }
+            }
         }
         if step % 10 == 0 {
             eprintln!("cornerdesk-shell: gmail attachments, {step} of {total}");
@@ -633,9 +669,11 @@ pub async fn sync_gmail_attachments(route: &Route<'_>, out: &Path, since: Option
     Ok((written, too_big))
 }
 
-/// One message's attachments. The slim shape asks for only what the attachments need, small enough to
-/// always arrive inline (a whole message with its bodies can be far too big for Composio's answer
-/// limit). Returns (written, too_big).
+/// One message's attachments. The slim shape asks for only what the attachments need; what's missing
+/// on disk then goes down in one sandbox cell that fetches them straight from Gmail — however big
+/// they are — stops taking new ones after twenty-five seconds, packs what it has and answers with a
+/// signed download link for it. Whatever the cell couldn't reach stays missing and a later pass takes
+/// it. Returns (written, left behind).
 async fn fetch_attachments(route: &Route<'_>, dir: &Path, id: &str) -> Result<(usize, usize), String> {
     let endpoint = format!("https://gmail.googleapis.com/gmail/v1/users/me/messages/{id}?format=full&fields=payload%28parts%28filename%2CmimeType%2Cbody%28size%2CattachmentId%29%29%29%2CinternalDate");
     let message = proxy(route, "gmail", &endpoint, "GET", &[], None).await?;
@@ -645,117 +683,129 @@ async fn fetch_attachments(route: &Route<'_>, dir: &Path, id: &str) -> Result<(u
         return Ok((0, 0));
     }
     let folder = dir.join(id);
-    std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
-    let mut written = 0;
-    let mut too_big = 0;
-    // The name each file of this message gets, so two attachments called the same thing in one
-    // message don't overwrite each other (and a re-run finds them already there).
+    // The files this message still misses, with the name each gets: two attachments called the same
+    // thing in one message don't overwrite each other, and a re-run finds them already there.
+    let mut missing: Vec<(String, String)> = Vec::new();   // (file name, attachment id)
     let mut used: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    for (filename, attachment_id, size) in &parts {
-        let mut target = folder.join(safe_name(filename));
-        let counter = used.entry(target.file_name().unwrap_or_default().to_string_lossy().to_string()).or_insert(1);
+    for (filename, attachment_id, _) in &parts {
+        let mut name = safe_name(filename);
+        let counter = used.entry(name.clone()).or_insert(1);
         if *counter > 1 {
-            let stem = target.file_stem().and_then(|stem| stem.to_str()).unwrap_or("attachment");
-            let extension = target.extension().and_then(|extension| extension.to_str()).map(|extension| format!(".{extension}")).unwrap_or_default();
-            target = folder.join(format!("{stem}-{counter}{extension}"));
+            let stem = Path::new(&name).file_stem().and_then(|stem| stem.to_str()).unwrap_or("attachment").to_string();
+            let extension = Path::new(&name).extension().and_then(|extension| extension.to_str()).map(|extension| format!(".{extension}")).unwrap_or_default();
+            name = format!("{stem}-{counter}{extension}");
         }
         *counter += 1;
-        if target.exists() {
-            continue;   // down from an earlier pass
-        }
-        let base = format!("https://gmail.googleapis.com/gmail/v1/users/me/messages/{id}/attachments/{attachment_id}");
-        let attachment = proxy(route, "gmail", &base, "GET", &[], None).await?;
-        // The answer comes as the attachment's body itself — {size, data} with the base64url inside
-        // (or, for some shapes, the message's own body object). Composio keeps a big one to itself
-        // (it saves the whole answer to its sandbox and sends a truncated preview): those are fetched
-        // piece by piece out of the sandbox instead of being given up on.
-        let data = attachment.pointer("/data").and_then(Value::as_str)
-            .or_else(|| attachment.pointer("/body/data").and_then(Value::as_str));
-        let bytes = if let Some(data) = data {
-            use base64::Engine;
-            base64::engine::general_purpose::URL_SAFE.decode(data.as_bytes()).unwrap_or_default()
-        } else if let Some(file) = attachment.pointer("/remote_file_info/file_path").and_then(Value::as_str) {
-            match sandbox_attachment(route, file, *size).await {
-                Ok(bytes) => bytes,
-                Err(error) => {
-                    too_big += 1;
-                    eprintln!("cornerdesk-shell: the {size}-byte attachment \"{filename}\" of {id} couldn't be fetched piece by piece: {error}");
-                    continue;
-                }
-            }
-        } else {
-            too_big += 1;
-            eprintln!("cornerdesk-shell: the {size}-byte attachment \"{filename}\" of {id} is too big to come through the proxy");
+        if folder.join(&name).exists() {
             continue;
-        };
+        }
+        missing.push((name, attachment_id.clone()));
+    }
+    if missing.is_empty() {
+        return Ok((0, 0));
+    }
+    let items: Vec<Value> = missing.iter()
+        .map(|(name, aid)| json!([name, aid]))
+        .collect();
+    let script = attachment_script(id, &serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_string()));
+    let data = call_tool(route, "COMPOSIO_REMOTE_WORKBENCH", json!({"code_to_execute": script})).await?;
+    let stdout = data.pointer("/stdout").and_then(Value::as_str).unwrap_or_default().to_string();
+    let line = stdout.lines().rev()
+        .find(|line| line.starts_with("BATCH_RESULT "))
+        .ok_or_else(|| "the sandbox didn't finish the attachments".to_string())?;
+    let report: Value = serde_json::from_str(line.trim_start_matches("BATCH_RESULT "))
+        .map_err(|error| format!("the attachment report isn't readable: {error}"))?;
+    let url = report.pointer("/s3_url").and_then(Value::as_str)
+        .ok_or_else(|| "the sandbox didn't hand back a download link".to_string())?;
+    let bundle = reqwest::Client::new()
+        .get(url)
+        .send().await.map_err(|error| format!("the download can't be reached: {error}"))?
+        .error_for_status().map_err(|error| format!("the download failed: {error}"))?
+        .text().await.map_err(|error| format!("the download can't be read: {error}"))?;
+    std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+    let mut written = 0;
+    let mut lines = bundle.lines();
+    while let Some(header) = lines.next() {
+        let mut fields = header.splitn(3, '|');
+        let (Some(kind), Some(name), Some(length)) = (fields.next(), fields.next(), fields.next()) else { continue };
+        let Ok(length) = length.trim().parse::<usize>() else { continue };
+        let Some(data) = lines.next() else { break };
+        if kind != "A" || data.chars().count() != length || name.contains("..") {
+            continue;
+        }
+        use base64::Engine;
+        let bytes = base64::engine::general_purpose::STANDARD.decode(data.as_bytes()).unwrap_or_default();
         if bytes.is_empty() {
-            too_big += 1;
             continue;
         }
-        std::fs::write(&target, &bytes).map_err(|error| error.to_string())?;
+        std::fs::write(folder.join(&name), &bytes).map_err(|error| error.to_string())?;
         written += 1;
     }
-    Ok((written, too_big))
+    Ok((written, missing.len() - written))
+}
+
+/// The script one message's attachments run in the sandbox: fetch each missing one straight from
+/// Gmail, stop after twenty-five seconds of fetching, pack what came down and hand back its link.
+/// Gmail's message ids and the safe file names are alphanumeric and spaces only, so both drop into
+/// the script as-is.
+fn attachment_script(id: &str, items: &str) -> String {
+    r#"import json, io, contextlib, os, time, base64
+MID = "__MID__"
+ITEMS = json.loads('__ITEMS__')
+OUT = "/mnt/files/cb/att_" + MID
+os.system("rm -rf " + OUT + " " + OUT + ".txt")
+os.makedirs(OUT, exist_ok=True)
+def parse(r):
+    if isinstance(r, str):
+        try: return json.loads(r)
+        except Exception: return r
+    return r
+def call(endpoint):
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        d, _ = proxy_execute("GET", endpoint, "gmail")
+    return parse(d)
+def b64d(s):
+    return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+t0 = time.time()
+done = []
+for aid, fn in ITEMS:
+    if time.time() - t0 > 25: break
+    try:
+        att = call("https://gmail.googleapis.com/gmail/v1/users/me/messages/" + MID + "/attachments/" + aid)
+    except Exception:
+        continue
+    data = att.get("data") if isinstance(att, dict) else None
+    if not data: continue
+    with open(OUT + "/" + fn, "wb") as f: f.write(b64d(data))
+    done.append(fn)
+bundle = OUT + ".txt"
+with open(bundle, "w") as f:
+    for fn in done:
+        with open(OUT + "/" + fn, "rb") as fh: data = fh.read()
+        b = base64.b64encode(data).decode()
+        f.write("A|" + fn + "|" + str(len(b)) + "\n" + b + "\n")
+url = None
+try:
+    url, err = get_mount_file_url(bundle)
+except Exception:
+    url = None
+os.system("rm -rf " + OUT + " " + bundle)
+print("BATCH_RESULT " + json.dumps({"s3_url": url, "done": done}))"#
+        .replace("__MID__", id)
+        .replace("__ITEMS__", items)
+        .to_string()
 }
 
 /// A call to any Composio tool, both routes: the MCP endpoint directly, or through the proxy (which
-/// forwards it with its own key). Used for the remote bash tool that reads the sandbox where a big
-/// answer was kept.
+/// forwards it with its own key). Used for the remote workbench that reads the mailbox from inside
+/// Composio's sandbox.
 async fn call_tool(route: &Route<'_>, name: &str, args: Value) -> Result<Value, String> {
     match route {
         Route::Direct(key) => call_mcp(key, name, args).await,
         Route::Proxy { url, token } => call_proxy(url, token, json!({
             "action": "tool", "toolkit": "gmail", "name": name, "arguments": args})).await,
     }
-}
-
-/// One run of a Python line in Composio's sandbox, retried like any call. The bash tool answers with
-/// its stdout; anything else (a failed command, an unreachable sandbox) is an error.
-async fn sandbox_python(route: &Route<'_>, file: &str, tail: &str) -> Result<String, String> {
-    let program = format!(
-        "import json; d=json.load(open('{file}')); b=d['results'][0]['response']['data']['data']['data']; {tail}");
-    let command = format!("python3 -c \"{program}\"");
-    let mut attempt = 0;
-    loop {
-        match call_tool(route, "COMPOSIO_REMOTE_BASH_TOOL", json!({"command": command})).await {
-            Ok(data) => return Ok(data.pointer("/stdout").and_then(Value::as_str).unwrap_or_default().to_string()),
-            Err(error) if attempt < 2 => {
-                attempt += 1;
-                tokio::time::sleep(std::time::Duration::from_secs(3 * attempt as u64)).await;
-                let _ = error;
-            }
-            Err(error) => return Err(error),
-        }
-    }
-}
-
-/// The bytes of an attachment Composio kept in its sandbox, fetched in pieces: the whole answer is
-/// far too big to come through any one call, but the sandbox's bash tool reads the file the answer
-/// was saved to, and a slice of its base64 fits in one answer. The sandbox's stdout holds about
-/// 40k characters; 24,000 keeps every slice well clear of that mark (a short slice would mean a
-/// cut, and is refused — bigger slices did get cut once, smaller ones don't).
-async fn sandbox_attachment(route: &Route<'_>, file: &str, size: u64) -> Result<Vec<u8>, String> {
-    // Gmail never carries an attachment beyond its message limit; anything claiming more than that
-    // isn't worth a thousand calls.
-    if size > 25_000_000 {
-        return Err("bigger than Gmail itself".to_string());
-    }
-    let total: usize = sandbox_python(route, file, "print(len(b))").await?
-        .trim().parse().map_err(|error| format!("the sandbox answer isn't readable: {error}"))?;
-    const CHUNK: usize = 24_000;
-    let mut text = String::new();
-    let mut start = 0;
-    while start < total {
-        let end = (start + CHUNK).min(total);
-        let piece = sandbox_python(route, file, &format!("print(b[{start}:{end}])")).await?.trim_end().to_string();
-        if piece.len() != end - start {
-            return Err(format!("the sandbox cut the slice at {start}"));
-        }
-        text.push_str(&piece);
-        start = end;
-    }
-    use base64::Engine;
-    Ok(base64::engine::general_purpose::URL_SAFE.decode(text.as_bytes()).unwrap_or_default())
 }
 
 /// The attachment parts of a MIME tree: parts that carry a filename and an attachment id (inline
