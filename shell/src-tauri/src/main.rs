@@ -101,6 +101,8 @@ struct Shell {
     measuring: AtomicBool,
     /// The model download was run once more after it ended without a final word (model_event).
     model_rerun: AtomicBool,
+    /// The chat model (Qwen3, for answering questions) is downloading: one at a time (download_chat_model).
+    chat_download: AtomicBool,
     /// Folder estimates running (setup's list): the speed check waits for them, for the same reason.
     estimating: AtomicUsize,
     /// A folder was taken out: the next index helper drops its files from the index (`--prune`).
@@ -260,10 +262,80 @@ fn folder_arguments(settings: &Settings, code_folders: &[String]) -> Vec<String>
 #[tauri::command]
 async fn ask(shell: State<'_, Arc<Shell>>, request: Value) -> Result<Value, String> {
     let op = request.get("op").and_then(Value::as_str).unwrap_or_default();
-    if !["search", "embed_ahead", "text", "render", "prewarm", "status", "summaries"].contains(&op) {
+    if !["search", "embed_ahead", "text", "render", "prewarm", "status", "summaries", "ask", "ask_stop"].contains(&op) {
         return Err(format!("not a question the panel asks: {op}"));
     }
     shell.search.ask(request).await
+}
+
+/// The chat model's file (the same `ModelFiles.ChatModel` names in Sources/CornerKit/ModelFiles.swift).
+const CHAT_MODEL_FILE: &str = "Qwen3-4B-Instruct-2507-Q4_K_M.gguf";
+
+/// The folder the models live in when the launch arguments don't name one: CornerDesk's own Models folder
+/// (`AppPaths.applicationSupport/Models`, Sources/CornerKit/Platform/Portable.swift).
+fn default_models_folder() -> PathBuf {
+    let home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    let support = if cfg!(target_os = "macos") {
+        home.join("Library").join("Application Support").join("CornerDesk")
+    } else if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join("AppData").join("Local"))
+            .join("CornerDesk")
+    } else {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".local").join("share"))
+            .join("cornerdesk")
+    };
+    support.join("Models")
+}
+
+/// Where the chat model (Qwen3, for answering questions over the files) is, and whether it's downloaded: the panel
+/// offers its download before the first question. The same folder as the embedding model.
+#[tauri::command]
+fn chat_model_state(shell: State<'_, Arc<Shell>>) -> Value {
+    let folder = match &shell.options.models {
+        Some(models) => models.clone(),
+        None => default_models_folder(),
+    };
+    let path = folder.join(CHAT_MODEL_FILE);
+    json!({
+        "installed": path.is_file(),
+        "bytes": std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0),
+        "total": 2497281120_i64,
+    })
+}
+
+/// Fetches the chat model (about 2.5 GB) so questions can be answered: `cornerdesk download-model --chat`, its
+/// progress as "chat-model" events (the panel shows them; the helper verifies the file before naming it).
+#[tauri::command]
+fn download_chat_model(app: AppHandle, shell: State<'_, Arc<Shell>>) -> Result<(), String> {
+    if shell.chat_download.swap(true, Ordering::SeqCst) {
+        return Err("the chat model is already downloading".to_string());
+    }
+    let folder = match &shell.options.models {
+        Some(models) => models.clone(),
+        None => default_models_folder(),
+    };
+    let launch = shell.launch(
+        vec!["download-model".to_string(), "--chat".to_string(), "--to".to_string(), folder.display().to_string()],
+        "chat-model.log",
+    );
+    let download = helper::ModelDownload::new({
+        let app = app.clone();
+        let shell = shell.inner().clone();
+        move |event| {
+            if matches!(event["event"].as_str(), Some("done") | Some("error") | Some("stopped")) {
+                shell.chat_download.store(false, Ordering::SeqCst);
+            }
+            let _ = app.emit("chat-model", event);
+        }
+    });
+    download.run(&launch)
 }
 
 /// What indexing these folders would take, one answer per folder (`cornerdesk estimate --json`): files by kind, the first
@@ -656,7 +728,8 @@ fn main() {
             remove_folder, set_skipped, set_skip_types, set_index_hours, code_setup_info, set_code_folders, choose_code_folders,
             remove_code_folder, turn_off_code, set_code_editor, window_resized, copy_file, drag_out, set_hotkey, hold_hotkey,
             set_tray_click, check_for_updates, offer_update, set_update_checks, open_licenses,
-            composio_save, composio_accounts, composio_connect, composio_disconnect, composio_sync, composio_counts
+            composio_save, composio_accounts, composio_connect, composio_disconnect, composio_sync, composio_counts,
+            chat_model_state, download_chat_model
         ])
         .build(tauri::generate_context!())
         .expect("CornerDesk couldn't start");
@@ -758,6 +831,7 @@ fn setup(app: &mut tauri::App, options: Options) -> Result<(), Box<dyn std::erro
         quitting: AtomicBool::new(false),
         measuring: AtomicBool::new(false),
         model_rerun: AtomicBool::new(false),
+        chat_download: AtomicBool::new(false),
         estimating: AtomicUsize::new(0),
         prune: AtomicBool::new(false),
         logs,

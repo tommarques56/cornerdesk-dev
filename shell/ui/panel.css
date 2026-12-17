@@ -425,3 +425,17 @@ html, body {
 .big .view > video { max-width: 100%; max-height: 100%; }
 .big .view > * { max-width: 100%; max-height: 100%; }
 .big .view img { max-width: 100%; max-height: 100%; object-fit: contain; }
+/* The ask row and the answer (Qwen3 over the index): the question's row in the list, the answer in the preview. */
+.ask-icon { flex: none; width: 36px; height: 36px; border-radius: 9px; display: flex; align-items: center; justify-content: center;
+            background: linear-gradient(135deg, var(--amber), var(--ember)); color: #fff; font-size: 17px; }
+.answer { display: flex; flex-direction: column; gap: 10px; padding: 4px 2px; min-height: 0; }
+.answer-head { display: flex; align-items: baseline; gap: 8px; flex: none; }
+.answer-head .spark { color: var(--amber); }
+.answer-status { color: var(--secondary); font-size: 12px; }
+.answer-text { white-space: pre-wrap; line-height: 1.5; font-size: 14px; overflow: auto; min-height: 0; }
+.answer-error { color: var(--secondary); font-size: 12px; }
+.sources { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; flex: none; }
+.sources-title { color: var(--tertiary); font-size: 12px; }
+.source-chip { border: 1px solid var(--line); background: var(--chip); color: var(--text); border-radius: 999px;
+               padding: 3px 10px; font-size: 12px; cursor: pointer; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.source-chip:hover { background: var(--hover); }

@@ -101,7 +101,7 @@ public final class LlamaChat: @unchecked Sendable {   // one generation at a tim
                 onToken(piece)
             }
             var next = token
-            let batch = withUnsafePointer(to: &next) { llama_batch_get_one($0, 1) }
+            let batch = withUnsafeMutablePointer(to: &next) { llama_batch_get_one($0, 1) }
             guard llama_decode(context, batch) == 0 else { throw WorkerError.failed("llama_decode failed mid-answer") }
             made += 1
         }
@@ -118,13 +118,13 @@ public final class LlamaChat: @unchecked Sendable {   // one generation at a tim
         return try chat.withUnsafeBufferPointer { pointers in
             var buffer = [CChar](repeating: 0, count: characters * 2)
             var used = buffer.withUnsafeMutableBufferPointer { place in
-                llama_chat_apply_template(template, pointers.baseAddress, Int32(chat.count), true,
+                llama_chat_apply_template(template, pointers.baseAddress, chat.count, true,
                                           place.baseAddress, Int32(place.count))
             }
             if used < 0 {   // the estimate was short: one bigger try
-                buffer = [CChar](repeating: 0, count: -used + 64)
+                buffer = [CChar](repeating: 0, count: -Int(used) + 64)
                 used = buffer.withUnsafeMutableBufferPointer { place in
-                    llama_chat_apply_template(template, pointers.baseAddress, Int32(chat.count), true,
+                    llama_chat_apply_template(template, pointers.baseAddress, chat.count, true,
                                               place.baseAddress, Int32(place.count))
                 }
             }
@@ -140,7 +140,7 @@ public final class LlamaChat: @unchecked Sendable {   // one generation at a tim
             llama_tokenize(vocab, cstring, Int32(text.utf8.count), &tokens, Int32(capacity), true, false)
         }
         if used < 0 {   // the estimate was short
-            capacity = -used + 16
+            capacity = -Int(used) + 16
             tokens = [llama_token](repeating: 0, count: capacity)
             used = text.withCString { cstring in
                 llama_tokenize(vocab, cstring, Int32(text.utf8.count), &tokens, Int32(capacity), true, false)
@@ -154,8 +154,9 @@ public final class LlamaChat: @unchecked Sendable {   // one generation at a tim
     private func decode(_ tokens: [llama_token]) throws {
         var start = 0
         while start < tokens.count {
-            let chunk = Array(tokens[start..<Swift.min(start + 2048, tokens.count)])
-            let batch = chunk.withUnsafeBufferPointer { llama_batch_get_one($0.baseAddress, Int32(chunk.count)) }
+            var chunk = Array(tokens[start..<Swift.min(start + 2048, tokens.count)])
+            let count = Int32(chunk.count)
+            let batch = chunk.withUnsafeMutableBufferPointer { llama_batch_get_one($0.baseAddress, count) }
             guard llama_decode(context, batch) == 0 else { throw WorkerError.failed("llama_decode failed") }
             start += chunk.count
         }
@@ -168,8 +169,8 @@ public final class LlamaChat: @unchecked Sendable {   // one generation at a tim
             llama_token_to_piece(vocab, token, place.baseAddress, Int32(place.count), 0, false)
         }
         guard used > 0 else { return "" }
-        if used > buffer.count {   // rare: a piece longer than the buffer
-            var big = [CChar](repeating: 0, count: used + 1)
+        if Int(used) > buffer.count {   // rare: a piece longer than the buffer
+            var big = [CChar](repeating: 0, count: Int(used) + 1)
             let again = big.withUnsafeMutableBufferPointer { place in
                 llama_token_to_piece(vocab, token, place.baseAddress, Int32(place.count), 0, false)
             }

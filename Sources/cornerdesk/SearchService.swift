@@ -1,5 +1,6 @@
 import CornerKit
 import Foundation
+import LlamaRuntime
 
 /// `cornerdesk search-service`: the app's searcher as a process, for shells that can't link CornerKit (the Windows and Linux
 /// shell). It keeps the index open and the query encoder warm, so a search while typing costs what it costs
@@ -276,16 +277,16 @@ final class SearchService: @unchecked Sendable {   // its state is guarded by `l
 
         emit(["event": "ask_state", "tag": tag, "state": "searching"])
         // Retrieval, under the service's lock as a search does it: the meaning vector when the encoder is ready.
-        let hits: [SearchHit] = lock.withLock {
+        let hits: [SearchHit] = try lock.withLock {
             let vector = self.vector(for: text, code: code)
             if code {
                 guard let codeSearcher else { return [] }
-                return codeSearcher.search(text, queryVector: vector, limit: 8, prefixLast: false).filter {
+                return try codeSearcher.search(text, queryVector: vector, limit: 8, prefixLast: false).filter {
                     FolderSelection.isSearched($0.path, folders: codeRoots, skipped: codeSkipped)
                         && FileManager.default.fileExists(atPath: $0.path)
                 }
             }
-            return searcher.search(text, queryVector: vector, limit: 8, prefixLast: false).filter {
+            return try searcher.search(text, queryVector: vector, limit: 8, prefixLast: false).filter {
                 FolderSelection.isSearched($0.path, folders: roots, skipped: skipped)
                     && !types.contains(($0.path as NSString).pathExtension.lowercased())
                     && FileManager.default.fileExists(atPath: $0.path)

@@ -11,6 +11,7 @@ const FIELD_HEIGHT = 56;
 const PANEL_HEIGHT = 480;
 const BIG_HEIGHT = 640;   // the panel at its tallest, for the big preview
 const WEAKER = "\u0000weaker";     // the selectable row that folds and unfolds the weaker matches
+const ASK = "\u0000ask";           // the selectable row that answers the question with the chat model (Qwen3)
 // Wayland: the window fills the screen and this page places the panel (the shell's wayland.rs).
 const fillsScreen = new URLSearchParams(location.search).has("fills");
 // A group's name in the window's kind filters.
@@ -42,7 +43,10 @@ const state = {
   error: null,
   indexing: null,        // {done, total} while the index helper works through new files
   caveat: null,          // why results may be incomplete right now (the shell's status.rs)
+  ask: null,             // the question being answered: {tag, phase, text, sources, done, …} (null: none)
+  chatModel: { installed: false },   // the chat model (Qwen3), from chat_model_state
 };
+let askCount = 0;
 let debugPending = false;
 
 // MARK: Searching
@@ -52,6 +56,9 @@ function queryChanged(event) {
   if (event?.type === "input" && $query.value === state.input) return;
   state.input = $query.value;
   closeBig();
+  // A new question ends the answer in flight (the helper stops it at its next token).
+  if (state.ask && !state.ask.done) ask({ op: "ask_stop" }).catch(() => {});
+  state.ask = null;
   const generation = ++state.generation;
   clearTimeout(state.timer);
   state.navigated = false;
@@ -101,9 +108,10 @@ function show(reply, text, phase) {
   const perGroup = state.isCode ? ROWS_PER_GROUP * 3 : ROWS_PER_GROUP;
   state.groups = [...groups].map(([title, rows]) => ({ title, rows: rows.slice(0, perGroup), total: rows.length }));
   if (!state.navigated) state.showWeaker = false;
-  // Follow the top hit until you pick something with the arrow keys.
+  // Follow the top hit until you pick something with the arrow keys (the ask row is there, but never the default).
   const ids = rowIDs();
-  if (!state.navigated || !ids.includes(state.selection)) state.selection = ids[0] ?? null;
+  const firstFile = ids.find((id) => id !== ASK);
+  if (!state.navigated || !ids.includes(state.selection)) state.selection = firstFile ?? null;
   render();
 }
 
@@ -114,10 +122,168 @@ function failed(error) {
 
 function rowIDs() {
   return [
+    ...(state.text ? [ASK] : []),
     ...state.groups.flatMap((group) => group.rows.map((hit) => hit.path)),
     ...(state.weaker.length ? [WEAKER] : []),
     ...(state.showWeaker ? state.weaker.map((hit) => hit.path) : []),
   ];
+}
+
+// MARK: Asking (the chat model over the index)
+
+/// The ask row: the question as typed, answered by Qwen3 over the best matches. Return (or a double click) starts it.
+function askRow() {
+  const item = element("div", "row ask-row" + (state.selection === ASK ? " selected" : ""));
+  item.setAttribute("role", "option");
+  const icon = element("div", "ask-icon");
+  icon.textContent = "✦";
+  const text = element("div", "row-text");
+  const title = element("div", "row-title");
+  title.append(element("span", "name", "Ask CornerDesk"));
+  const sub = element("div", "row-sub");
+  sub.textContent = state.text;
+  text.append(title, sub);
+  item.append(icon, text);
+  item.onclick = () => {
+    state.selection = ASK;
+    state.navigated = true;
+    render();
+  };
+  item.ondblclick = startAsk;
+  return item;
+}
+
+function startAsk() {
+  if (!state.text || state.ask) return;
+  if (!state.chatModel.installed) {
+    // Qwen3 isn't on this computer yet: offer its one-time download (about 2.5 GB) instead of answering.
+    state.ask = { tag: null, phase: "model", text: "", sources: [], done: true, missing: true };
+    render();
+    return;
+  }
+  const tag = `ask-${++askCount}`;
+  state.ask = { tag, phase: "searching", text: "", sources: [], done: false };
+  render();
+  ask({ op: "ask", q: state.text, code: state.isCode, tag })
+    .then((reply) => {
+      if (!state.ask || state.ask.tag !== tag) return;
+      state.ask.done = true;
+      if (reply.missing_model) {
+        state.ask.missing = true;
+        state.ask.error = reply.error || null;
+      } else {
+        state.ask.answer = reply.answer || "";
+        state.ask.sources = reply.sources || [];
+        state.ask.stopped = reply.stopped === true;
+      }
+      render();
+    })
+    .catch((error) => {
+      if (!state.ask || state.ask.tag !== tag) return;
+      state.ask.done = true;
+      state.ask.error = String(error);
+      render();
+    });
+}
+
+/// The chat model's one-time download, with its progress (the shell's "chat-model" events).
+function downloadChatModel() {
+  if (!state.ask) return;
+  state.ask.phase = "downloading";
+  state.ask.download = null;
+  render();
+  invoke("download_chat_model").catch((error) => {
+    if (!state.ask) return;
+    state.ask.phase = "model";
+    state.ask.error = String(error);
+    render();
+  });
+}
+
+tauri.event.listen("chat-model", ({ payload }) => {
+  if (!state.ask || state.ask.phase !== "downloading") return;
+  state.ask.download = payload;
+  if (payload.event === "done") {
+    invoke("chat_model_state").then((state_) => { state.chatModel = state_; render(); }).catch(() => {});
+  }
+  render();
+});
+
+/// The answer in the preview pane: the question's status, the tokens as they arrive, the files it leaned on.
+function renderAnswer() {
+  const asked = state.ask;
+  $preview.replaceChildren();
+  const box = element("div", "answer");
+  const head = element("div", "answer-head");
+  const spark = element("span", "spark");
+  spark.textContent = "✦";
+  head.append(spark, element("strong", "", "CornerDesk"));
+  const status = element("span", "answer-status");
+  if (asked.missing && !asked.answer && asked.phase !== "downloading") {
+    head.append(status);
+    box.append(head);
+    box.append(message("Qwen3 isn't on this computer yet",
+      "It answers your questions from your files, and runs on this computer (nothing is uploaded). "
+      + "It's a one-time download of about 2.5 GB."));
+    if (asked.error) box.append(element("div", "answer-error", asked.error));
+    const buttons = element("div", "buttons");
+    const download = element("button", "", "Download Qwen3");
+    download.onclick = downloadChatModel;
+    buttons.append(download);
+    box.append(buttons);
+    $preview.append(box);
+    return;
+  }
+  if (asked.phase === "downloading") {
+    const progress = asked.download;
+    const text = progress && progress.event === "progress"
+      ? `${Math.round((100 * (progress.all_bytes ?? 0)) / Math.max(1, progress.all_total ?? 1))}%`
+      : progress && progress.event === "verifying" ? "checking…" : "…";
+    status.textContent = `Downloading Qwen3 ${text}`;
+    head.append(status);
+    box.append(head);
+    $preview.append(box);
+    return;
+  }
+  if (!asked.done) {
+    status.textContent = asked.phase === "searching" ? "Looking through your files…"
+      : asked.phase === "loading" ? "Waking Qwen3 up (first answer only)…" : "Answering…";
+    head.append(status);
+    box.append(head);
+    const text = element("div", "answer-text");
+    text.textContent = asked.text || "…";
+    box.append(text);
+    const buttons = element("div", "buttons");
+    const stop = element("button", "", "Stop");
+    stop.onclick = () => ask({ op: "ask_stop" }).catch(() => {});
+    buttons.append(stop);
+    box.append(buttons);
+    $preview.append(box);
+    return;
+  }
+  // Done: the whole answer, the files behind it, and how it ended.
+  status.textContent = asked.stopped ? "Stopped" : asked.error ? "Couldn't answer" : "";
+  head.append(status);
+  box.append(head);
+  if (asked.error && !asked.answer) {
+    box.append(message("The answer didn't come through", asked.error));
+  } else {
+    const text = element("div", "answer-text");
+    text.textContent = asked.answer || "(no answer)";
+    box.append(text);
+  }
+  if (asked.sources.length) {
+    const sources = element("div", "sources");
+    sources.append(element("span", "sources-title", "From your files:"));
+    for (const source of asked.sources) {
+      const chip = element("button", "source-chip", nameOf(source.path));
+      chip.title = source.path;
+      chip.onclick = () => openResult({ path: source.path }).catch(failed);
+      sources.append(chip);
+    }
+    box.append(sources);
+  }
+  $preview.append(box);
 }
 
 function selectedHit() {
@@ -173,7 +339,8 @@ if (fillsScreen) {
 
 function render() {
   const empty = state.phase === "empty";
-  const height = empty ? FIELD_HEIGHT : $big.hidden ? PANEL_HEIGHT : BIG_HEIGHT;
+  // An answer gets the tall panel: it reads better than a squeezed one.
+  const height = empty ? FIELD_HEIGHT : (state.ask || !$big.hidden) ? BIG_HEIGHT : PANEL_HEIGHT;
   if (height !== state.height) {
     state.height = height;
     fit();
@@ -189,7 +356,13 @@ function render() {
 function renderList() {
   $list.replaceChildren();
   const nothing = !state.strong.length && !state.weaker.length;
-  $list.hidden = nothing;
+  // The ask row stays even with no results: a question can be answered even where nothing matches well.
+  if (nothing && !state.text) {
+    $list.hidden = true;
+    return;
+  }
+  $list.hidden = false;
+  if (state.text) $list.append(askRow());
   if (nothing) return;
   for (const group of state.groups) {
     $list.append(element("div", "group-title", group.title));
@@ -247,6 +420,7 @@ function thumbnail(hit) {
 }
 
 function renderPreview() {
+  if (state.ask) return renderAnswer();
   $preview.replaceChildren();
   if (!state.strong.length && !state.weaker.length) {
     if (state.isCode && !state.hasCode) {
@@ -363,7 +537,9 @@ function facts(hit) {
 function renderFooter() {
   const strong = state.strong.length, weaker = state.weaker.length;
   let summary;
-  if (state.error) summary = `CornerDesk's helper: ${state.error}`;
+  if (state.ask && !state.ask.done) summary = "Answering your question…";
+  else if (state.ask && state.ask.done && state.ask.answer) summary = "Answered from your files";
+  else if (state.error) summary = `CornerDesk's helper: ${state.error}`;
   else if (state.phase === "words") {
     summary = state.encoder === "starting" ? "Matching words; meaning search is warming up…" : "Matching words…";
   } else if (state.phase === "wordsOnly") summary = "Words only: meaning search isn't available";
@@ -372,7 +548,7 @@ function renderFooter() {
   else if (state.caveat && !state.isCode) summary = state.caveat;
   else summary = `${strong} ${strong === 1 ? "result" : "results"}` + (weaker ? ` · ${weaker} weaker` : "");
   $summary.textContent = summary;
-  $keys.textContent = `↩ Open   ${MOD}↩ Show in ${FILE_MANAGER}   ␣ Preview   ${MOD}⇧␣ Slide`;
+  $keys.textContent = `↩ Open/Ask   ${MOD}↩ Show in ${FILE_MANAGER}   ␣ Preview   ${MOD}⇧␣ Slide`;
 }
 
 // MARK: The big preview (Space, as Quick Look on the Mac)
@@ -450,7 +626,10 @@ document.addEventListener("keydown", (event) => {
   switch (event.key) {
     case "Escape":
       event.preventDefault();
-      if (!$big.hidden) closeBig();
+      if (state.ask && !state.ask.done) {
+        // The first Escape stops the answer (it stays on screen); the next one closes the panel.
+        ask({ op: "ask_stop" }).catch(() => {});
+      } else if (!$big.hidden) closeBig();
       else invoke("hide_panel").catch(() => {});
       break;
     case " ":
@@ -474,6 +653,7 @@ document.addEventListener("keydown", (event) => {
       event.preventDefault();
       closeBig();
       if (modifier) revealSelected();
+      else if (state.selection === ASK) startAsk();
       else if (state.selection === WEAKER) toggleWeaker();
       else openSelected();
       break;
@@ -492,6 +672,7 @@ tauri.event.listen("panel-shown", () => {
   $query.focus();
   $query.select();
   ask({ op: "prewarm" }).catch(() => {});
+  invoke("chat_model_state").then((s) => { state.chatModel = s; }).catch(() => {});
 });
 
 tauri.event.listen("helper", ({ payload }) => {
@@ -499,6 +680,16 @@ tauri.event.listen("helper", ({ payload }) => {
   if (from === "search" && event.event === "encoder") {
     state.encoder = event.state;
     if (state.phase !== "empty") renderFooter();
+  }
+  // The question's pieces, as the helper makes them (only the question on screen counts).
+  if (from === "search" && state.ask && state.ask.tag && event.tag === state.ask.tag) {
+    if (event.event === "ask_state") {
+      state.ask.phase = event.state;
+      renderAnswer();
+    } else if (event.event === "ask_token") {
+      state.ask.text += event.token;
+      renderAnswer();
+    }
   }
 });
 

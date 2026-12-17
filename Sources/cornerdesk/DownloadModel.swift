@@ -18,7 +18,7 @@ func downloadModel(_ args: Arguments) throws -> Int32 {
     let folder = args.values["--to"].map(Arguments.folderURL) ?? ModelFiles.installed
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     // `--chat` fetches only the chat model (Qwen3, for answering questions); without it, the embedding model.
-    let chat = args.values["--chat"] != nil
+    let chat = args.flags.contains("--chat")
     let files = chat ? [ModelFiles.ChatModel.file] : ModelFiles.all
     let totalBytes = files.reduce(0) { $0 + $1.bytes }
     let missing = files.filter { !FileManager.default.fileExists(atPath: folder.appendingPathComponent($0.name).path) }
