@@ -389,8 +389,9 @@ final class ChatModelDownload {
 
     init(folder: URL) {
         self.folder = folder
+        phase = .needed   // first, so self is usable below: every stored property initialized
         received = size(of: folder.appendingPathComponent(file.name))
-        phase = received == file.bytes ? .ready : .needed
+        if received == file.bytes { phase = .ready }
     }
 
     var isInstalled: Bool { phase == .ready }

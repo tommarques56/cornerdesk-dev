@@ -955,9 +955,7 @@ nonisolated final class Engine: @unchecked Sendable {
         let questionText = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !questionText.isEmpty else { throw AskError.emptyQuestion }
         onState("searching")
-        chatLock.lock()
-        chatLastUsed = Date()
-        chatLock.unlock()
+        chatLock.withLock { chatLastUsed = Date() }
         let vector = await embedQuery(questionText, code: code)
         guard !isCancelled() else { throw CancellationError() }
         // Retrieval, in two passes and merged: the question's meaning first (its vector), then its bare words —
@@ -1033,8 +1031,12 @@ nonisolated final class Engine: @unchecked Sendable {
     func paths(matching keyword: String) async -> [String] {
         await withCheckedContinuation { continuation in
             searchQueue.async { [self] in
-                let roots = lock.withLock { self.roots }
-                let found = (try? searchStore.files(pathContains: keyword, under: roots)) ?? []
+                let roots = lock.withLock { self.roots }.map(\.path)
+                guard let store = searchStore else {
+                    continuation.resume(returning: [])
+                    return
+                }
+                let found = (try? store.files(pathContains: keyword, under: roots)) ?? []
                 continuation.resume(returning: found.prefix(6).map(\.path))
             }
         }

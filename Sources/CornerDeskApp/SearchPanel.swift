@@ -63,9 +63,11 @@ final class AskState {
 /// every token, so the answer ends at its next word.
 final class AskCancellation: @unchecked Sendable {
     private let lock = NSLock()
-    private var stopped = false
+    // The lock guards stopped, so it's safe to reach outside the MainActor: the generation asks isStopped from a
+    // background thread before every token.
+    nonisolated(unsafe) private var stopped = false
     func stop() { lock.withLock { stopped = true } }
-    var isStopped: Bool { lock.withLock { stopped } }
+    nonisolated var isStopped: Bool { lock.withLock { stopped } }
 }
 
 /// The hotkey panel: type, see results grouped by kind with the selected one previewed big on the right, and open /
