@@ -1068,14 +1068,30 @@ pub async fn sync_drive(route: &Route<'_>, out: &Path) -> Result<usize, String> 
             written += 1;
             continue;
         }
-        // Any other file: the proxy answers the byte request with a signed download link.
-        let answer = proxy_raw(route, "googledrive",
-            &format!("https://www.googleapis.com/drive/v3/files/{id}?alt=media"), "GET", &[], None).await?;
+        // Any other file: the proxy answers the byte request with a signed download link. The proxy
+        // carries binary up to 250MB; a file over that (or any other failure of one file) is noted
+        // and left, never allowed to stop the rest of the drive.
+        let size = file.pointer("/size").and_then(Value::as_u64).unwrap_or(0);
+        if size > 250_000_000 {
+            eprintln!("cornerdesk-shell: the drive file \"{name}\" ({size} bytes) is over the 250MB the proxy carries; left out");
+            continue;
+        }
+        let answer = match proxy_raw(route, "googledrive",
+            &format!("https://www.googleapis.com/drive/v3/files/{id}?alt=media"), "GET", &[], None).await {
+            Ok(answer) => answer,
+            Err(error) => {
+                eprintln!("cornerdesk-shell: the drive file \"{name}\" couldn't be fetched: {error}");
+                continue;
+            }
+        };
         let Some(link) = answer.pointer("/binary_data/url").and_then(Value::as_str) else {
             eprintln!("cornerdesk-shell: the drive file \"{name}\" didn't come back as a download");
             continue;
         };
-        download_to(link, &target).await?;
+        if let Err(error) = download_to(link, &target).await {
+            eprintln!("cornerdesk-shell: the drive file \"{name}\" couldn't be downloaded: {error}");
+            continue;
+        }
         written += 1;
     }
     eprintln!("cornerdesk-shell: drive done — {written} files written");
