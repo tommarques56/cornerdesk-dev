@@ -23,9 +23,6 @@ on:
 permissions:
   contents: write   # to attach the packages to the release
 
-env:
-  TAG: ${{ github.event.release.tag_name || inputs.tag }}
-
 jobs:
   macos:
     # The app, in a DMG: signed, notarized and stapled by scripts/release.sh when the signing secrets are set, ad-hoc
@@ -34,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: Vendor/llama
@@ -87,6 +84,7 @@ jobs:
           fi
       - name: Attach to the release
         env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view "$TAG" > /dev/null || { echo "::error::no release $TAG to attach to"; exit 1; }
@@ -109,7 +107,7 @@ jobs:
             gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-gl gstreamer1.0-alsa
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
       - name: Swift
         run: |
           version=6.4.0
@@ -167,6 +165,7 @@ jobs:
           [ -n "$newest" ] && [ "$(printf '%s\n' "$newest" GLIBC_2.35 | sort -V | tail -1)" = GLIBC_2.35 ]
       - name: Attach to the release
         env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
@@ -185,7 +184,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
       # The small ffmpeg is built once per version of its build script (build-ffmpeg.sh does nothing when it's there).
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: ffmpeg
@@ -236,6 +235,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
       - name: Attach to the release
         env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
