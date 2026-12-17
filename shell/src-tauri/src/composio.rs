@@ -180,11 +180,11 @@ async fn proxy(route: &Route<'_>, toolkit: &str, endpoint: &str, method: &str, h
     })
 }
 
-/// How many messages one sandbox batch may take. The cell stops accepting new messages after
-/// fifteen seconds and stops downloading attachments after twenty-eight, then packs and uploads
-/// what it has — well inside the proxy's forty-five second patience. Messages left over simply come
-/// in the next batch.
-const BATCH: usize = 80;
+/// How many messages one sandbox batch may take. The cell fetches them one at a time (proxy_execute
+/// deadlocks under threads), stops accepting new ones after twelve seconds and stops downloading
+/// attachments after twenty, then packs what it has and hands back a download link — inside the
+/// proxy's forty-five second patience. Messages left over simply come in the next batch.
+const BATCH: usize = 40;
 
 /// Gmail's messages — the whole mailbox, however old — as text files under `out`. `since` is a
 /// "YYYY-MM-DD" date: only messages received after it are listed (a periodic check passes the date of
@@ -410,19 +410,16 @@ async fn read_batch(route: &Route<'_>, out: &Path, ids: &[String]) -> Result<(us
     Ok((written, oldest))
 }
 
-/// The script one batch runs in the sandbox. It gives itself up after eighteen seconds of fetching
-/// (the proxy behind it stops listening at forty-five), then packs and uploads what it has. The text
-/// of each message, its attachments and the dates of the messages read travel as one bundle: records
-/// of `kind|name|length` each followed by a line of base64 (nothing in a mail body can break that).
+/// The script one batch runs in the sandbox. It fetches the messages one at a time (proxy_execute
+/// deadlocks under threads), gives itself up after twelve seconds of starting new ones, and keeps
+/// everything it read in memory — the file mount costs about a second per file operation, so the
+/// bundle is written once, in one piece. The text of each message, its attachments and the dates
+/// travel as records of `kind|name|length` each followed by a line of base64 (nothing in a mail body
+/// can break that).
 fn batch_script(ids: &[String]) -> String {
     let ids = serde_json::to_string(ids).unwrap_or_else(|_| "[]".to_string());
     r#"import json, io, contextlib, os, time, base64, re
-from concurrent.futures import ThreadPoolExecutor, as_completed
 IDS = __IDS__
-OUT = "/mnt/files/cb/batch"
-os.system("rm -rf " + OUT)
-os.makedirs(OUT + "/text")
-os.makedirs(OUT + "/att")
 def parse(r):
     if isinstance(r, str):
         try: return json.loads(r)
@@ -457,9 +454,11 @@ def safe(name):
     s = re.sub(r"[^A-Za-z0-9 ._\-]", "_", name or "").strip(" .")
     return s or "attachment"
 meta = {}
+texts = {}
+atts = {}
 counts = {"w": 0, "a": 0}
 errors = []
-budget = {"bytes": 25000000}
+budget = {"bytes": 5000000}
 t0 = time.time()
 def grab(mid):
     try:
@@ -474,59 +473,66 @@ def grab(mid):
                 found.append((x["filename"], b["attachmentId"], b["size"]))
             for c in x.get("parts", []): walk(c)
         walk(p)
-        # Small attachments travel in the batch; a big download in flight can outlast the proxy's
-        # patience and wedge the sandbox for every call behind it, so the big ones stay out and the
-        # attachment pass below takes them one message at a time.
+        # Small attachments travel in the batch; the big ones are left to the attachment pass, which
+        # takes them one message at a time. A message whose attachments don't fit the time or the
+        # bundle budget keeps its text unwritten on purpose: it stays "left to read" and a later
+        # batch takes it whole.
         pending = [(fn, aid, size) for fn, aid, size in found if size <= 1500000]
-        # A message whose small attachments can't come down inside the time or the bundle budget
-        # keeps its text file unwritten on purpose: it stays "left to read" and a later batch takes
-        # it whole.
-        if pending and (time.time() - t0 > 28 or budget["bytes"] <= 0): return
+        if pending and (time.time() - t0 > 25 or budget["bytes"] <= 0): return
         body = find_body(p)
         if not body:
             d = p.get("body", {}).get("data")
             if d: body = strip_tags(b64d(d).decode("utf-8", "replace"))
+        got = []
         for fn, aid, size in pending:
             att = call("https://gmail.googleapis.com/gmail/v1/users/me/messages/" + mid + "/attachments/" + aid)
             data = att.get("data") if isinstance(att, dict) else None
             if not data: continue
-            d = OUT + "/att/" + mid
-            os.makedirs(d, exist_ok=True)
-            with open(d + "/" + safe(fn), "wb") as f: f.write(b64d(data))
+            got.append((safe(fn), b64d(data)))
             budget["bytes"] -= size
             counts["a"] += 1
         if body.strip():
             h = hdrs(p)
-            txt = "From: " + h.get("From", "") + "\nSubject: " + h.get("Subject", "") + "\nDate: " + h.get("Date", "") + "\n\n" + body
-            with open(OUT + "/text/gmail-" + mid + ".txt", "w", encoding="utf-8") as f: f.write(txt)
+            texts[mid] = "From: " + h.get("From", "") + "\nSubject: " + h.get("Subject", "") + "\nDate: " + h.get("Date", "") + "\n\n" + body
             counts["w"] += 1
+        atts[mid] = got
     except Exception as e:
         errors.append(mid + ": " + str(e)[:80])
-with ThreadPoolExecutor(max_workers=8) as ex:
-    futs = []
-    for mid in IDS:
-        if time.time() - t0 > 15: break
-        futs.append(ex.submit(grab, mid))
-    for f in as_completed(futs): f.result()
-with open(OUT + "/meta.json", "w") as f: json.dump(meta, f)
-bundle = "/mnt/files/cb/bundle.txt"
-with open(bundle, "w") as f:
-    for root, _, files in os.walk(OUT):
-        for fn in files:
-            p = os.path.join(root, fn)
-            rel = os.path.relpath(p, OUT).replace(os.sep, "/")
-            with open(p, "rb") as fh: data = fh.read()
-            b64 = base64.b64encode(data).decode()
-            if rel.startswith("text/"): kind, name = "T", rel[len("text/"):]
-            elif rel == "meta.json": kind, name = "M", ""
-            else: kind, name = "A", rel[len("att/"):]
-            f.write(kind + "|" + name + "|" + str(len(b64)) + "\n" + b64 + "\n")
+# One message at a time: proxy_execute deadlocks when several threads call it together, and a
+# deadlocked cell outlives every answer the proxy gave it — the sandbox then waits behind it for
+# ever. Sequential fetching is slower but it always finishes.
+for mid in IDS:
+    if time.time() - t0 > 12: break
+    grab(mid)
 url = None
 try:
-    url, err = get_mount_file_url(bundle)
-except Exception:
-    url = None
-os.system("rm -rf " + OUT)
+    parts = []
+    for mid, text in texts.items():
+        b = base64.b64encode(text.encode("utf-8")).decode()
+        parts.append("T|gmail-" + mid + ".txt|" + str(len(b)) + "\n" + b)
+    for mid, got in atts.items():
+        for fn, raw in got:
+            b = base64.b64encode(raw).decode()
+            parts.append("A|" + mid + "/" + fn + "|" + str(len(b)) + "\n" + b)
+    mb = base64.b64encode(json.dumps(meta).encode()).decode()
+    parts.append("M||" + str(len(mb)) + "\n" + mb)
+    # One file, one write: the mount charges about a second for every file opened. The link signs
+    # the file itself, so it stays where it is — bundles older than the hour the link lives are
+    # swept away when the next batch runs.
+    os.system("find /mnt/files/cb -maxdepth 1 -name 'b*.txt' -mmin +60 -delete 2>/dev/null || true")
+    bundle = "/mnt/files/cb/b" + str(int(time.time())) + ".txt"
+    with open(bundle, "w") as f: f.write("\n".join(parts) + "\n")
+    try:
+        url, err = get_mount_file_url(bundle)
+    except Exception:
+        url = None
+except Exception as e:
+    # Whatever went wrong, it is written beside the read and the call still answers, so the app
+    # retries the batch instead of waiting on a cell that died in silence.
+    try:
+        with open("/mnt/files/cb/error.txt", "w") as f: f.write(repr(e))
+    except Exception:
+        pass
 print("BATCH_RESULT " + json.dumps({"s3_url": url, "written": counts["w"], "att": counts["a"], "seconds": round(time.time() - t0, 1), "errors": errors[:5]}))"#
         .replace("__IDS__", &ids)
         .to_string()
@@ -752,9 +758,6 @@ fn attachment_script(id: &str, items: &str) -> String {
     r#"import json, io, contextlib, os, time, base64
 MID = "__MID__"
 ITEMS = json.loads('__ITEMS__')
-OUT = "/mnt/files/cb/att_" + MID
-os.system("rm -rf " + OUT + " " + OUT + ".txt")
-os.makedirs(OUT, exist_ok=True)
 def parse(r):
     if isinstance(r, str):
         try: return json.loads(r)
@@ -768,29 +771,38 @@ def call(endpoint):
 def b64d(s):
     return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
 t0 = time.time()
+budget = 20000000
 done = []
+parts = []
 for aid, fn in ITEMS:
-    if time.time() - t0 > 25: break
+    # One at a time, and only while there is time and room left: whatever doesn't fit stays missing
+    # and a later pass takes it. The bytes stay in memory — the mount charges about a second per
+    # file opened, and the bundle is written once, in one piece.
+    if time.time() - t0 > 25 or budget <= 0: break
     try:
         att = call("https://gmail.googleapis.com/gmail/v1/users/me/messages/" + MID + "/attachments/" + aid)
     except Exception:
         continue
     data = att.get("data") if isinstance(att, dict) else None
     if not data: continue
-    with open(OUT + "/" + fn, "wb") as f: f.write(b64d(data))
+    raw = b64d(data)
+    budget -= len(raw)
     done.append(fn)
-bundle = OUT + ".txt"
-with open(bundle, "w") as f:
-    for fn in done:
-        with open(OUT + "/" + fn, "rb") as fh: data = fh.read()
-        b = base64.b64encode(data).decode()
-        f.write("A|" + fn + "|" + str(len(b)) + "\n" + b + "\n")
+    b = base64.b64encode(raw).decode()
+    parts.append("A|" + fn + "|" + str(len(b)) + "\n" + b)
 url = None
 try:
-    url, err = get_mount_file_url(bundle)
+    # The link signs the file itself: it stays where it is, and bundles older than the hour the
+    # link lives are swept away when the next message runs.
+    os.system("find /mnt/files/cb -maxdepth 1 -name 'att_*.txt' -mmin +60 -delete 2>/dev/null || true")
+    bundle = "/mnt/files/cb/att_" + MID + "_" + str(int(time.time())) + ".txt"
+    with open(bundle, "w") as f: f.write("\n".join(parts) + "\n")
+    try:
+        url, err = get_mount_file_url(bundle)
+    except Exception:
+        url = None
 except Exception:
     url = None
-os.system("rm -rf " + OUT + " " + bundle)
 print("BATCH_RESULT " + json.dumps({"s3_url": url, "done": done}))"#
         .replace("__MID__", id)
         .replace("__ITEMS__", items)
