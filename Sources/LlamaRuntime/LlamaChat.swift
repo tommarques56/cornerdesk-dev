@@ -90,6 +90,9 @@ public final class LlamaChat: @unchecked Sendable {   // one generation at a tim
 
         var answer = ""
         var made = 0
+        // Pieces that could still turn out to be a <|special token> are held back, never shown until sure: some
+        // answers spell <|im_end|> out as ordinary words before the real one ends the generation.
+        var hold = ""
         while made < budget {
             if isCancelled() { return answer }
             let token = llama_sampler_sample(chain, context, -1)
@@ -97,8 +100,12 @@ public final class LlamaChat: @unchecked Sendable {   // one generation at a tim
             if llama_vocab_is_eog(vocab, token) { break }
             let piece = piece(of: token)
             if !piece.isEmpty {
-                answer += piece
-                onToken(piece)
+                let drained = Self.drain(hold + piece)
+                hold = drained.hold
+                if !drained.show.isEmpty {
+                    answer += drained.show
+                    onToken(drained.show)
+                }
             }
             var next = token
             let batch = withUnsafeMutablePointer(to: &next) { llama_batch_get_one($0, 1) }
@@ -106,6 +113,23 @@ public final class LlamaChat: @unchecked Sendable {   // one generation at a tim
             made += 1
         }
         return answer
+    }
+
+    /// `text` with every <|…|> special-token passage removed: what can be shown now, and the tail to hold back
+    /// (a "<|" whose "|>" hasn't arrived yet — it could still grow into a special token).
+    private static func drain(_ text: String) -> (show: String, hold: String) {
+        var rest = text
+        var hold = ""
+        while let open = rest.range(of: "<|") {
+            if let close = rest.range(of: "|>", range: open.upperBound..<rest.endIndex) {
+                rest.removeSubrange(open.lowerBound..<close.upperBound)
+            } else {
+                hold = String(rest[open.lowerBound...])
+                rest.removeSubrange(open.lowerBound...)
+                break
+            }
+        }
+        return (rest, hold)
     }
 
     /// The messages through the model's chat template, ready to tokenize.
