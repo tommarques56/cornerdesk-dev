@@ -148,27 +148,52 @@ public final class LlamaChat: @unchecked Sendable {   // one generation at a tim
     }
 
     /// The messages through the model's chat template, ready to tokenize.
+    ///
+    /// The chat structs hold bare pointers into the strings, and the strings must live until the
+    /// template is applied: pointers to strings freed too early once left the model an empty user
+    /// turn — it answered a question it never saw ("I'm ready to assist you"), and only some runs,
+    /// because freed memory is read at random. Every role and content now sits in one buffer,
+    /// built inside the very scope that applies the template, so the pointers can't outlive it.
     private func template(_ messages: [(role: String, content: String)]) throws -> String {
         guard let template = llama_model_chat_template(model, nil) else {
             throw WorkerError.failed("the chat model carries no chat template")
         }
-        let chat = messages.map { llama_chat_message(role: $0.role, content: $0.content) }
-        let characters = messages.reduce(0) { $0 + $1.content.count } + 4096
-        return try chat.withUnsafeBufferPointer { pointers in
-            var buffer = [CChar](repeating: 0, count: characters * 2)
-            var used = buffer.withUnsafeMutableBufferPointer { place in
-                llama_chat_apply_template(template, pointers.baseAddress, chat.count, true,
-                                          place.baseAddress, Int32(place.count))
+        let bytes = messages.reduce(0) { $0 + $1.role.utf8.count + $1.content.utf8.count + 2 }
+        var buffer = [CChar](repeating: 0, count: Swift.max(bytes, 16))
+        return try buffer.withUnsafeMutableBufferPointer { buf in
+            var chat: [llama_chat_message] = []
+            var offset = 0
+            func place(_ text: String) -> UnsafeMutablePointer<CChar> {
+                let ptr = buf.baseAddress!.advanced(by: offset)
+                for (index, byte) in text.utf8.enumerated() {
+                    ptr[index] = CChar(bitPattern: byte)
+                }
+                ptr[text.utf8.count] = 0
+                offset += text.utf8.count + 1
+                return ptr
             }
-            if used < 0 {   // the estimate was short: one bigger try
-                buffer = [CChar](repeating: 0, count: -Int(used) + 64)
-                used = buffer.withUnsafeMutableBufferPointer { place in
-                    llama_chat_apply_template(template, pointers.baseAddress, chat.count, true,
+            for message in messages {
+                chat.append(llama_chat_message(role: place(message.role), content: place(message.content)))
+            }
+            let characters = messages.reduce(0) { $0 + $1.content.count } + 4096
+            var output = [CChar](repeating: 0, count: characters * 2)
+            var used = output.withUnsafeMutableBufferPointer { place in
+                chat.withUnsafeBufferPointer { messages in
+                    llama_chat_apply_template(template, messages.baseAddress, chat.count, true,
                                               place.baseAddress, Int32(place.count))
                 }
             }
+            if used < 0 {   // the estimate was short: one bigger try
+                output = [CChar](repeating: 0, count: -Int(used) + 64)
+                used = output.withUnsafeMutableBufferPointer { place in
+                    chat.withUnsafeBufferPointer { messages in
+                        llama_chat_apply_template(template, messages.baseAddress, chat.count, true,
+                                                  place.baseAddress, Int32(place.count))
+                    }
+                }
+            }
             guard used >= 0 else { throw WorkerError.failed("can't apply the chat template") }
-            return buffer.withUnsafeBytes { String(decoding: $0.prefix(Int(used)), as: UTF8.self) }
+            return output.withUnsafeBytes { String(decoding: $0.prefix(Int(used)), as: UTF8.self) }
         }
     }
 
