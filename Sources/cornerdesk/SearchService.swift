@@ -185,7 +185,16 @@ final class SearchService: @unchecked Sendable {   // its state is guarded by `l
                     }
             }
             var reply: [String: Any] = [
-                "hits": hits.map(hitFields), "strong": Searcher.strongCount(hits), "meaning": vector != nil,
+                "hits": hits.map { hit in
+                    var fields = hitFields(hit)
+                    // A Gmail email carries its attachments beside its text: say what they are, so
+                    // the result shows the PJ and not only the mail.
+                    if let attachments = mailAttachments(of: hit.path) {
+                        fields["attachments"] = attachments
+                    }
+                    return fields
+                },
+                "strong": Searcher.strongCount(hits), "meaning": vector != nil,
                 "ms": ["embed": Int(embedded.timeIntervalSince(started) * 1000),
                        "search": Int(Date().timeIntervalSince(embedded) * 1000)],
             ]
@@ -558,6 +567,22 @@ final class SearchService: @unchecked Sendable {   // its state is guarded by `l
 private struct UncheckedSendable<Value>: @unchecked Sendable {
     let value: Value
     init(_ value: Value) { self.value = value }
+}
+
+/// The attachments of a Gmail email that turned up in a search: the files the message left beside
+/// its text, so a result can name the PJ it carried. Nil for anything that isn't an email with
+/// attachments down.
+func mailAttachments(of path: String) -> [String]? {
+    let url = URL(fileURLWithPath: path)
+    let folder = url.deletingLastPathComponent()
+    guard folder.lastPathComponent == "gmail",
+          url.lastPathComponent.hasPrefix("gmail-"), url.lastPathComponent.hasSuffix(".txt") else { return nil }
+    let id = String(url.lastPathComponent.dropFirst("gmail-".count).dropLast(4))
+    let dir = folder.appendingPathComponent("attachments").appendingPathComponent(id)
+    guard let items = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]) else { return nil }
+    let names = items.map { $0.lastPathComponent }.sorted()
+    return names.isEmpty ? nil : names
 }
 
 /// A hit as JSON: what `cornerdesk search --json` prints, plus what a shell's preview needs.

@@ -424,6 +424,12 @@ function row(hit) {
   if (hit.excerpt && hit.excerpt.includes("«")) sub.innerHTML = marked(hit.excerpt);
   else sub.textContent = folderOf(hit);
   text.append(title, sub);
+  // The PJ the mail carried, named beside it: a result says what it holds, not only where it is.
+  if (hit.attachments && hit.attachments.length) {
+    const shown = hit.attachments.slice(0, 3).join(", ");
+    const more = hit.attachments.length > 3 ? ` +${hit.attachments.length - 3}` : "";
+    text.append(element("div", "row-pj", `PJ · ${shown}${more}`));
+  }
   item.append(text);
   item.onclick = () => {
     state.selection = hit.path;

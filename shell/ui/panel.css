@@ -224,6 +224,16 @@ html, body {
 
 .row-sub b, .passage b { color: var(--text); font-weight: 600; }
 
+/* The PJ an email result carried: named under the words found. */
+.row-pj {
+  font-size: 11px;
+  color: var(--moss);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-top: 2px;
+}
+
 .badge {
   flex: none;
   font-size: 10px;
