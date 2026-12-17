@@ -18,16 +18,24 @@
       </svg>
       <input id="query" type="text" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Search"
              placeholder="Describe it: “payment error screenshot”, “zebra in a video”…">
-      <button id="ask-toggle" class="ask-toggle" type="button" aria-pressed="false"
-              title="Ask / Search — what ↩ does (a bubble pops on every click)">
-        <svg class="icon-search" viewBox="0 0 24 24" aria-hidden="true">
-          <circle cx="10" cy="10" r="6.5"/><path d="M15 15 L20.5 20.5"/>
-        </svg>
-        <svg class="icon-bubble" viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M12 3.8 C7.1 3.8 3.4 6.9 3.4 10.8 c0 2.2 1.1 4.1 2.9 5.4 L5.7 19.8 l3.8-1.6 c0.8 0.2 1.6 0.3 2.5 0.3 c4.9 0 8.6-3.1 8.6-7 S16.9 3.8 12 3.8 Z"/>
-        </svg>
+      <div id="mode-switch" class="mode-switch" role="group" aria-label="What ↩ does">
+        <span class="mode-pill" aria-hidden="true"></span>
+        <button id="mode-search" class="mode-btn" type="button" aria-pressed="true"
+                title="Search — ↩ opens the chosen result">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="10" cy="10" r="6.5"/><path d="M15 15 L20.5 20.5"/>
+          </svg>
+          <span>Search</span>
+        </button>
+        <button id="mode-ask" class="mode-btn" type="button" aria-pressed="false"
+                title="Ask — ↩ answers your question with Qwen3">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 3.8 C7.1 3.8 3.4 6.9 3.4 10.8 c0 2.2 1.1 4.1 2.9 5.4 L5.7 19.8 l3.8-1.6 c0.8 0.2 1.6 0.3 2.5 0.3 c4.9 0 8.6-3.1 8.6-7 S16.9 3.8 12 3.8 Z"/>
+          </svg>
+          <span>Ask</span>
+        </button>
         <span class="bubble" aria-hidden="true"></span>
-      </button>
+      </div>
       <span id="activity" class="activity" hidden></span>
     </header>
     <section id="body" class="body" hidden>

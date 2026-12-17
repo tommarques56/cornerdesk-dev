@@ -21,7 +21,7 @@ const FILTER_OF = { Screenshots: "screenshots", Images: "images", Documents: "do
 const $ = (id) => document.getElementById(id);
 const $panel = $("panel"), $query = $("query"), $body = $("body"), $list = $("list"), $preview = $("preview");
 const $footer = $("footer"), $summary = $("summary"), $keys = $("keys"), $activity = $("activity");
-const $askToggle = $("ask-toggle");
+const $modeSwitch = $("mode-switch"), $modeSearch = $("mode-search"), $modeAsk = $("mode-ask");
 
 const state = {
   generation: 0,
@@ -194,22 +194,29 @@ function startAsk() {
     });
 }
 
-/// The field's ask/search switch: ask mode makes ↩ answer the question (Qwen3) instead of opening a result; the
-/// bubble pops out of the button on every click, whichever way it goes.
-function toggleAskMode() {
-  state.askMode = !state.askMode;
-  $askToggle.setAttribute("aria-pressed", String(state.askMode));
-  $query.placeholder = state.askMode
+/// The field's mode switch (Search | Ask side by side, with a sliding pill): ask mode makes ↩ answer the question
+/// (Qwen3); search mode makes it open the chosen result. A bubble pops out of the switch on every click.
+function setMode(ask) {
+  state.askMode = ask;
+  $modeSwitch.classList.toggle("ask", ask);
+  $modeSearch.setAttribute("aria-pressed", String(!ask));
+  $modeAsk.setAttribute("aria-pressed", String(ask));
+  $query.placeholder = ask
     ? "Ask about your files: “what did I pay the plumber in March?”…"
     : "Describe it: “payment error screenshot”, “zebra in a video”…";
-  $askToggle.classList.remove("pop");
-  void $askToggle.offsetWidth;   // a reflow between the two, so the animation restarts on every click
-  $askToggle.classList.add("pop");
-  if (state.askMode) $query.focus();
+  if (ask) $query.focus();
   if (state.phase !== "empty") renderFooter();
 }
 
-$askToggle.addEventListener("click", toggleAskMode);
+function modeClicked(ask) {
+  $modeSwitch.classList.remove("pop");
+  void $modeSwitch.offsetWidth;   // a reflow between the two, so the animation restarts on every click
+  $modeSwitch.classList.add("pop");
+  setMode(ask);
+}
+
+$modeSearch.addEventListener("click", () => modeClicked(false));
+$modeAsk.addEventListener("click", () => modeClicked(true));
 
 /// The chat model's one-time download, with its progress (the shell's "chat-model" events).
 function downloadChatModel() {
