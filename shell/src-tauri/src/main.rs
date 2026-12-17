@@ -1566,7 +1566,11 @@ fn move_old_connector_files(root: &Path, provider: &str) {
         let belongs = match provider {
             "gmail" => name.starts_with("gmail-") && name.ends_with(".txt"),
             "notion" => name.starts_with("notion-") && name.ends_with(".md"),
-            _ => matches!(path.extension().and_then(|extension| extension.to_str()), Some("txt") | Some("csv")),
+            // Drive and OneDrive take the exports left flat, but never another connector's files or
+            // its markers — those were once carried off into the drive folder and counted as drive
+            // documents.
+            _ => !name.starts_with("gmail-") && !name.starts_with("notion-")
+                && matches!(path.extension().and_then(|extension| extension.to_str()), Some("txt") | Some("csv")),
         };
         if belongs {
             let _ = std::fs::rename(&path, out.join(&name));
@@ -1639,7 +1643,9 @@ fn start_connector_sync(app: &AppHandle) {
                 !settings.composio_key.is_empty() || !settings.composio_proxy.is_empty()
             };
             if configured {
-                for provider in ["gmail", "notion", "drive", "onedrive"] {
+                // The quick connectors first and the long Gmail read last: a check shows the drive
+                // files down before it disappears into the mailbox for half an hour.
+                for provider in ["drive", "onedrive", "notion", "gmail"] {
                     match sync_provider(&app, &app.state(), provider).await {
                         Ok(written) => eprintln!("cornerdesk-shell: {provider} sync done, {written} new"),
                         // Nothing connected (the usual case for two of the three): not a problem to show.

@@ -153,17 +153,19 @@ pub async fn disconnect(route: &Route<'_>, provider: &str, account_id: &str) -> 
     }
 }
 
-/// A request through a connection (Composio injects the credentials); the upstream answer comes back as JSON.
-async fn proxy(route: &Route<'_>, toolkit: &str, endpoint: &str, method: &str, headers: &[(&str, &str)], body: Option<Value>) -> Result<Value, String> {
+/// A request through a connection (Composio injects the credentials); the whole answer comes back as
+/// it arrived. A file fetched as bytes doesn't come through the proxy at all: the answer carries a
+/// signed download link in `/binary_data/url`, which the app fetches itself.
+async fn proxy_raw(route: &Route<'_>, toolkit: &str, endpoint: &str, method: &str, headers: &[(&str, &str)], body: Option<Value>) -> Result<Value, String> {
     let parameters: Vec<Value> = headers.iter().map(|(name, value)| json!({"name": name, "value": value, "type": "header"})).collect();
-    let data = match route {
+    match route {
         Route::Direct(key) => call_mcp(key, "COMPOSIO_PROXY_EXECUTE", json!({
             "toolkit_slug": toolkit,
             "endpoint": endpoint,
             "method": method,
             "body": body,
             "parameters": parameters,
-        })).await?,
+        })).await,
         Route::Proxy { url, token } => call_proxy(url, token, json!({
             "action": "proxy",
             "toolkit": toolkit,
@@ -171,8 +173,14 @@ async fn proxy(route: &Route<'_>, toolkit: &str, endpoint: &str, method: &str, h
             "method": method,
             "body": body,
             "parameters": parameters,
-        })).await?,
-    };
+        })).await,
+    }
+}
+
+/// A request through a connection (Composio injects the credentials); the upstream answer comes back
+/// as JSON.
+async fn proxy(route: &Route<'_>, toolkit: &str, endpoint: &str, method: &str, headers: &[(&str, &str)], body: Option<Value>) -> Result<Value, String> {
+    let data = proxy_raw(route, toolkit, endpoint, method, headers, body).await?;
     let upstream = data.get("data").cloned().unwrap_or(data);
     Ok(match upstream {
         Value::String(text) => serde_json::from_str(&text).unwrap_or(Value::String(text)),
@@ -950,16 +958,47 @@ pub async fn sync_notion(route: &Route<'_>, out: &Path) -> Result<usize, String>
     Ok(written)
 }
 
-/// Drive's Google Docs, Sheets and Slides, as text files under `out`. The file list is paged to the
-/// end. Binary files (PDFs, pictures) are left out for now: the proxy carries text, and the indexer
-/// reads the text files like any other.
+/// Everything in Google Drive — every folder, however deep — under `out`, the folders kept as
+/// subfolders. The file list covers the whole drive in one listing (Drive's own file endpoint sees
+/// every folder at once); the folder names behind it are listed too, so each file lands under the
+/// path it sits in. Google Docs, Sheets and Slides come down as text (their own export); every other
+/// file comes down as itself: the proxy answers the byte request with a signed download link, which
+/// is fetched straight to disk. Files already on disk are left alone. Returns the number written.
 pub async fn sync_drive(route: &Route<'_>, out: &Path) -> Result<usize, String> {
     std::fs::create_dir_all(out).map_err(|error| error.to_string())?;
-    let mut files: Vec<Value> = Vec::new();
+    // The folders of the drive: id → (name, parents), so a file's path can be rebuilt from its
+    // parents chain.
+    let mut folders: std::collections::HashMap<String, (String, Vec<String>)> = std::collections::HashMap::new();
     let mut page: Option<String> = None;
     loop {
+        // A hundred a page: a thousand came back as one answer too big for the proxy to carry
+        // inline, and Composio then keeps the listing to itself instead of answering.
         let mut endpoint = String::from(
-            "https://www.googleapis.com/drive/v3/files?pageSize=1000&fields=nextPageToken,files(id,name,mimeType)");
+            "https://www.googleapis.com/drive/v3/files?q=mimeType%3D'application%2Fvnd.google-apps.folder'&pageSize=100&fields=nextPageToken,files(id,name,parents)");
+        if let Some(token) = &page {
+            endpoint.push_str(&format!("&pageToken={token}"));
+        }
+        let list = proxy(route, "googledrive", &endpoint, "GET", &[], None).await?;
+        for folder in list.pointer("/files").and_then(Value::as_array).cloned().unwrap_or_default() {
+            if let Some(id) = folder.get("id").and_then(Value::as_str) {
+                let name = folder.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+                let parents: Vec<String> = folder.get("parents").and_then(Value::as_array)
+                    .map(|parents| parents.iter().filter_map(|parent| parent.as_str().map(str::to_string)).collect())
+                    .unwrap_or_default();
+                folders.insert(id.to_string(), (name, parents));
+            }
+        }
+        page = list.pointer("/nextPageToken").and_then(Value::as_str).map(str::to_string);
+        if page.is_none() {
+            break;
+        }
+    }
+    // Every file of the drive, paged to the end.
+    let mut files: Vec<Value> = Vec::new();
+    page = None;
+    loop {
+        let mut endpoint = String::from(
+            "https://www.googleapis.com/drive/v3/files?pageSize=100&fields=nextPageToken,files(id,name,mimeType,size,parents)");
         if let Some(token) = &page {
             endpoint.push_str(&format!("&pageToken={token}"));
         }
@@ -970,36 +1009,98 @@ pub async fn sync_drive(route: &Route<'_>, out: &Path) -> Result<usize, String> 
             break;
         }
     }
+    eprintln!("cornerdesk-shell: drive listed {} files in {} folders", files.len(), folders.len());
     let mut written = 0;
+    let mut used: std::collections::HashSet<String> = std::collections::HashSet::new();
     for file in files {
         let Some(id) = file.get("id").and_then(Value::as_str) else { continue };
         let name = file.get("name").and_then(Value::as_str).unwrap_or(id);
-        let (export, extension) = match file.get("mimeType").and_then(Value::as_str).unwrap_or_default() {
+        let mime = file.get("mimeType").and_then(Value::as_str).unwrap_or_default();
+        // The path the file sits in: its parents' names, folder by folder up to the root.
+        let mut segments: Vec<String> = Vec::new();
+        let mut parent = file.get("parents").and_then(Value::as_array)
+            .and_then(|parents| parents.first()).and_then(Value::as_str);
+        let mut guard = 0;
+        while let Some(folder) = parent {
+            guard += 1;
+            if guard > 30 { break; }
+            let Some((folder_name, folder_parents)) = folders.get(folder) else { break };
+            if folder_name.is_empty() { break; }
+            segments.push(safe_name(folder_name));
+            parent = folder_parents.first().map(String::as_str);
+        }
+        segments.reverse();
+        // Google's own formats come down as text; everything else as itself.
+        let (export, extension) = match mime {
             "application/vnd.google-apps.document" =>
-                (format!("https://www.googleapis.com/drive/v3/files/{id}/export?mimeType=text/plain"), "txt"),
+                (Some(format!("https://www.googleapis.com/drive/v3/files/{id}/export?mimeType=text/plain")), "txt"),
             "application/vnd.google-apps.spreadsheet" =>
-                (format!("https://www.googleapis.com/drive/v3/files/{id}/export?mimeType=text/csv"), "csv"),
+                (Some(format!("https://www.googleapis.com/drive/v3/files/{id}/export?mimeType=text/csv")), "csv"),
             "application/vnd.google-apps.presentation" =>
-                (format!("https://www.googleapis.com/drive/v3/files/{id}/export?mimeType=text/plain"), "txt"),
-            _ => continue,
+                (Some(format!("https://www.googleapis.com/drive/v3/files/{id}/export?mimeType=text/plain")), "txt"),
+            _ => (None, ""),
         };
-        let text = match proxy(route, "googledrive", &export, "GET", &[], None).await? {
-            Value::String(text) => text,
-            _ => continue,
-        };
-        if text.trim().is_empty() {
+        let mut file_name = safe_name(name);
+        if !extension.is_empty() && !file_name.contains('.') {
+            file_name.push_str(&format!(".{extension}"));
+        }
+        let mut relative = segments.join("/");
+        if used.contains(&relative) {
+            relative = format!("{relative} ({})", &id.chars().take(8).collect::<String>());
+        }
+        used.insert(relative.clone());
+        let target = out.join(&relative);
+        if target.exists() {
+            continue;   // down from an earlier pass
+        }
+        if let Some(export) = export {
+            let text = match proxy(route, "googledrive", &export, "GET", &[], None).await? {
+                Value::String(text) => text,
+                _ => continue,
+            };
+            if text.trim().is_empty() {
+                continue;
+            }
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+            }
+            std::fs::write(&target, text).map_err(|error| error.to_string())?;
+            written += 1;
             continue;
         }
-        let mut safe: String = name.chars()
-            .map(|character| if character.is_alphanumeric() || character == ' ' || character == '-' { character } else { '_' })
-            .collect();
-        if safe.is_empty() {
-            safe = id.to_string();
-        }
-        std::fs::write(out.join(format!("{safe}.{extension}")), text).map_err(|error| error.to_string())?;
+        // Any other file: the proxy answers the byte request with a signed download link.
+        let answer = proxy_raw(route, "googledrive",
+            &format!("https://www.googleapis.com/drive/v3/files/{id}?alt=media"), "GET", &[], None).await?;
+        let Some(link) = answer.pointer("/binary_data/url").and_then(Value::as_str) else {
+            eprintln!("cornerdesk-shell: the drive file \"{name}\" didn't come back as a download");
+            continue;
+        };
+        download_to(link, &target).await?;
         written += 1;
     }
+    eprintln!("cornerdesk-shell: drive done — {written} files written");
     Ok(written)
+}
+
+/// Fetches a link straight to a file on disk, a chunk at a time: drive files run to hundreds of
+/// megabytes and must not be held in memory whole.
+async fn download_to(link: &str, target: &Path) -> Result<(), String> {
+    use futures::StreamExt;
+    use std::io::Write;
+    let response = reqwest::Client::new()
+        .get(link)
+        .send().await.map_err(|error| format!("the download can't be reached: {error}"))?
+        .error_for_status().map_err(|error| format!("the download failed: {error}"))?;
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+    let mut file = std::fs::File::create(target).map_err(|error| error.to_string())?;
+    let mut stream = response.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|error| format!("the download broke off: {error}"))?;
+        file.write_all(&chunk).map_err(|error| error.to_string())?;
+    }
+    Ok(())
 }
 
 /// OneDrive's "My files", however many folders deep, under `out` — the folders kept as subfolders.

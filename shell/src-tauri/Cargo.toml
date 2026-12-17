@@ -20,7 +20,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Composio (Settings → Connectors): the REST client and Gmail's base64url bodies. rustls keeps the build free of a
 # system OpenSSL.
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
 base64 = "0.22"
 # Fetched Gmail messages arrive six at a time (composio.rs).
 futures = "0.3"
