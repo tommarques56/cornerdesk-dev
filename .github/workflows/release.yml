@@ -37,16 +37,23 @@ jobs:
           path: Vendor/llama
           key: llama-macos-${{ hashFiles('scripts/build-llama.sh') }}
       - name: Signing keychain
-        # Only with the Developer ID secrets: a keychain holding the certificate, and a notarytool profile built from
-        # the Apple ID secrets. Without them the build stays ad-hoc (see the top of this file).
-        if: ${{ secrets.MACOS_CERTIFICATE != '' }}
+        # With the Developer ID secrets: a keychain holding the certificate, and a notarytool profile built from the
+        # Apple ID secrets. Without them CORNERDESK_SIGN stays no and the build below stays ad-hoc (see the top of
+        # this file). The check is in the script, not in an if: since the secrets context isn't valid there.
         env:
           CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
           CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          SIGN_ID: ${{ secrets.MACOS_SIGN_IDENTITY }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
+          if [[ -z "${CERTIFICATE:-}" || -z "${SIGN_ID:-}" ]]; then
+            echo "No Developer ID certificate (or identity) in the repository's secrets: the DMG will be ad-hoc"
+            echo "CORNERDESK_SIGN=no" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          echo "CORNERDESK_SIGN=yes" >> "$GITHUB_ENV"
           keychain="$RUNNER_TEMP/build.keychain-db"
           password=$(openssl rand -base64 24)
           security create-keychain -p "$password" "$keychain"
@@ -66,7 +73,7 @@ jobs:
           SIGN_ID: ${{ secrets.MACOS_SIGN_IDENTITY }}
           NOTARY_PROFILE: cornerdesk-ci
         run: |
-          if [[ -n "${SIGN_ID:-}" ]]; then
+          if [[ "${CORNERDESK_SIGN:-}" == yes ]]; then
             # Signed with the Developer ID and the hardened runtime, notarized and stapled, in a DMG: all of that is
             # scripts/release.sh. Output: build.noindex/release/CornerDesk-<version>.dmg
             scripts/release.sh
