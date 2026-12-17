@@ -184,6 +184,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
+          # gh asks git about the checkout, and the container's git refuses a repository owned by the runner's uid
+          # while the step runs as root: dubious ownership. The workspace is safe by construction.
+          git config --system --add safe.directory "$GITHUB_WORKSPACE"
           gh release view "$TAG" > /dev/null || { echo "::error::no release $TAG to attach to"; exit 1; }
           shopt -s nullglob
           files=(shell/src-tauri/target/release/bundle/deb/*.deb
