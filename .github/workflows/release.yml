@@ -170,6 +170,14 @@ jobs:
             grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
           echo "newest glibc version asked for: $newest"
           [ -n "$newest" ] && [ "$(printf '%s\n' "$newest" GLIBC_2.35 | sort -V | tail -1)" = GLIBC_2.35 ]
+      - name: The gh CLI
+        # The attach step needs gh, and the container doesn't carry it — the runner's own is outside.
+        run: |
+          curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | gpg --dearmor \
+            -o /usr/share/keyrings/githubcli-archive-keyring.gpg
+          echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/github-cli.list
+          apt-get update -q
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -q gh
       - name: Attach to the release
         env:
           TAG: ${{ github.event.release.tag_name || inputs.tag }}
