@@ -428,7 +428,7 @@ $("code-off-go").onclick = async () => {
 
 // MARK: Connectors (Composio)
 
-const PROVIDERS = [["gmail", "Gmail"], ["notion", "Notion"], ["drive", "Drive"]];
+const PROVIDERS = [["gmail", "Gmail"], ["notion", "Notion"], ["drive", "Google Drive"], ["onedrive", "OneDrive"]];
 let composioAccounts = [];
 let composioCounts = null;     // documents on disk per provider
 let syncingProvider = null;    // the provider a Sync is reading right now
@@ -452,10 +452,7 @@ async function loadComposioData() {
 }
 
 /// The Connectors tab: one row per provider — the connection behind it, Connect / Sync / Disconnect.
-/// With a proxy configured the key lives server-side, so the field goes away.
 function renderConnectors() {
-  $("composio-key").value = info.composio?.key || "";
-  $("composio-key-fact").hidden = Boolean(info.composio?.proxy);
   const cards = $("connector-cards");
   cards.replaceChildren();
   for (const [slug, name] of PROVIDERS) {
@@ -476,9 +473,20 @@ function renderConnectors() {
       text.append(element("div", "counts", `first (oldest) message read: ${composioCounts.gmail_oldest}`));
     }
     const side = connectorSide(slug, name, account);
+    side.append(expandToggle(row));
     row.append(text, side);
     cards.append(row);
   }
+}
+
+/// A small "Details" toggle for the connector rows: collapsed, the row shows its first lines; opened,
+/// everything the connector has to say fits.
+function expandToggle(row) {
+  const toggle = connectorButton("Details ▾", () => {
+    row.classList.toggle("expanded");
+    toggle.textContent = row.classList.contains("expanded") ? "Less ▴" : "Details ▾";
+  }, false);
+  return toggle;
 }
 
 /// The live count while a sync reads: "Reading… 12 / 201 · back to 2019-03-12", or nothing when idle.
@@ -521,8 +529,7 @@ function renderConnectorRows() {
   if (!rows) return;
   rows.replaceChildren();
   if (!info.composio?.key && !info.composio?.proxy) {
-    rows.append(element("div", "empty", "None yet. The Connectors tab sets the key or the proxy, then connects Gmail, "
-      + "Notion or Drive."));
+    rows.append(element("div", "empty", "None yet. The Connectors tab connects Gmail, Notion or Drive."));
     return;
   }
   for (const [slug, name] of PROVIDERS) {
@@ -549,6 +556,7 @@ function renderConnectorRows() {
       text.append(element("div", "counts", `first (oldest) message read: ${composioCounts.gmail_oldest}`));
     }
     const side = connectorSide(slug, name, account);
+    side.append(expandToggle(row));
     row.append(text, side);
     rows.append(row);
   }
@@ -561,19 +569,6 @@ function connectorButton(label, action, disabled) {
   return button;
 }
 
-/// The key, saved on change.
-async function persistComposio() {
-  info.composio = { ...(info.composio || {}), key: $("composio-key").value };
-  try {
-    await invoke("composio_save", { key: $("composio-key").value });
-    message("saved");
-  } catch (error) {
-    fail(error);
-  }
-}
-
-$("composio-key").addEventListener("change", persistComposio);
-
 function message(text) {
   $("composio-msg").hidden = false;
   $("composio-msg").textContent = text;
@@ -581,7 +576,6 @@ function message(text) {
 
 async function connectProvider(slug) {
   try {
-    await persistComposio();
     message(`Opening the sign-in page for ${slug}… Sign in there, then come back: the row turns "connected" by itself.`);
     const url = await invoke("composio_connect", { provider: slug });
     message(`Sign in in the browser (${url}), then come back — the connector picks itself up within a minute.`);

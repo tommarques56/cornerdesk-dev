@@ -3,7 +3,9 @@
 // (helper.rs): `search-service` answers the panel and the window, `index-service` keeps the index current,
 // `download-model` fetches the model, `estimate` sizes up folders. The Mac app (Sources/CornerDeskApp) is the reference for
 // behavior.
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// A windowless start in debug too: a debug build that opens a console puts a black cmd window on
+// the screen with every launch.
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod clipboard;
 mod code;
@@ -1532,6 +1534,7 @@ async fn sync_provider(app: &AppHandle, shell: &State<'_, Arc<Shell>>, provider:
         }
         "notion" => composio::sync_notion(&route_for(&settings), &out).await,
         "drive" => composio::sync_drive(&route_for(&settings), &out).await,
+        "onedrive" => composio::sync_onedrive(&route_for(&settings), &out).await.map(|(written, _)| written),
         _ => return Err(format!("{provider} isn't ready yet")),
     };
     // Told whatever happened, so a row never stays stuck on "Reading…".
@@ -1611,7 +1614,7 @@ fn composio_counts(shell: State<'_, Arc<Shell>>) -> Value {
             if path.is_dir() { count_files(&path) } else { 1 }
         }).sum()
     }
-    json!({"gmail": count("gmail"), "notion": count("notion"), "drive": count("drive"),
+    json!({"gmail": count("gmail"), "notion": count("notion"), "drive": count("drive"), "onedrive": count("onedrive"),
            "gmail_attachments": count_files(&root.join("gmail").join("attachments")), "gmail_oldest": oldest})
 }
 
@@ -1636,7 +1639,7 @@ fn start_connector_sync(app: &AppHandle) {
                 !settings.composio_key.is_empty() || !settings.composio_proxy.is_empty()
             };
             if configured {
-                for provider in ["gmail", "notion", "drive"] {
+                for provider in ["gmail", "notion", "drive", "onedrive"] {
                     match sync_provider(&app, &app.state(), provider).await {
                         Ok(written) => eprintln!("cornerdesk-shell: {provider} sync done, {written} new"),
                         // Nothing connected (the usual case for two of the three): not a problem to show.

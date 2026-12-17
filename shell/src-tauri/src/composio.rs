@@ -80,10 +80,22 @@ fn first(text: &str) -> String {
     text.chars().take(200).collect()
 }
 
-/// The connections per toolkit: toolkit, id, status and the email or name behind them.
+/// The provider names the app uses throughout, and the Composio toolkit each one connects through:
+/// Google Drive's toolkit is called "googledrive", OneDrive's "one_drive" — asked for under any
+/// other name, Composio comes back without a sign-in link.
+fn toolkit_for(provider: &str) -> &str {
+    match provider {
+        "drive" => "googledrive",
+        "onedrive" => "one_drive",
+        other => other,
+    }
+}
+
+/// The connections per provider: provider, id, status and the email or name behind them.
 pub async fn accounts(route: &Route<'_>) -> Result<Vec<Value>, String> {
     let mut out = Vec::new();
-    for toolkit in ["gmail", "notion", "drive"] {
+    for provider in ["gmail", "notion", "drive", "onedrive"] {
+        let toolkit = toolkit_for(provider);
         let results = match route {
             Route::Direct(key) => {
                 let data = call_mcp(key, "COMPOSIO_MANAGE_CONNECTIONS", json!({"toolkits": [
@@ -95,7 +107,7 @@ pub async fn accounts(route: &Route<'_>) -> Result<Vec<Value>, String> {
         };
         for account in results.pointer("/accounts").and_then(Value::as_array).cloned().unwrap_or_default() {
             out.push(json!({
-                "toolkit": toolkit,
+                "toolkit": provider,
                 "id": account.get("id").and_then(Value::as_str).unwrap_or(""),
                 "status": account.get("status").and_then(Value::as_str).unwrap_or(""),
                 "who": account.pointer("/user_info/email").and_then(Value::as_str)
@@ -108,7 +120,8 @@ pub async fn accounts(route: &Route<'_>) -> Result<Vec<Value>, String> {
 }
 
 /// Starts a connection and returns the URL the person signs in at (it expires after ten minutes).
-pub async fn connect(route: &Route<'_>, toolkit: &str) -> Result<String, String> {
+pub async fn connect(route: &Route<'_>, provider: &str) -> Result<String, String> {
+    let toolkit = toolkit_for(provider);
     let link = match route {
         Route::Direct(key) => {
             let data = call_mcp(key, "COMPOSIO_MANAGE_CONNECTIONS", json!({"toolkits": [
@@ -124,7 +137,8 @@ pub async fn connect(route: &Route<'_>, toolkit: &str) -> Result<String, String>
     link.ok_or_else(|| "Composio didn't return a sign-in link".to_string())
 }
 
-pub async fn disconnect(route: &Route<'_>, toolkit: &str, account_id: &str) -> Result<(), String> {
+pub async fn disconnect(route: &Route<'_>, provider: &str, account_id: &str) -> Result<(), String> {
+    let toolkit = toolkit_for(provider);
     match route {
         Route::Direct(key) => {
             call_mcp(key, "COMPOSIO_MANAGE_CONNECTIONS", json!({"toolkits": [
@@ -166,16 +180,29 @@ async fn proxy(route: &Route<'_>, toolkit: &str, endpoint: &str, method: &str, h
     })
 }
 
+/// How many messages one sandbox batch may take. The cell stops accepting new messages after
+/// fifteen seconds and stops downloading attachments after twenty-eight, then packs and uploads
+/// what it has — well inside the proxy's forty-five second patience. Messages left over simply come
+/// in the next batch.
+const BATCH: usize = 80;
+
 /// Gmail's messages — the whole mailbox, however old — as text files under `out`. `since` is a
 /// "YYYY-MM-DD" date: only messages received after it are listed (a periodic check passes the date of
 /// the last one; the first read walks the whole mailbox to the oldest message). The list is paged to
-/// the end (Gmail reports up to 500 ids per page); messages already on disk are left alone, and the
-/// messages themselves are fetched a hundred at a time. Before listing, Gmail's own count of the
-/// mailbox is read (`/profile` → `messagesTotal`) and compared with what was listed, so "we have them
-/// all" is checked against the source of truth rather than assumed. Returns (written, failed): one bad
-/// message doesn't stop the sync, the next one retries it. `done` is called as progress is made, so
-/// the caller can show a live count; on a full read it also carries the date (epoch ms) of the oldest
-/// message seen so far, so the counter can say how far back the reading has gone.
+/// the end (Gmail reports up to 500 ids per page); messages already on disk are left alone. Before
+/// listing, Gmail's own count of the mailbox is read (`/profile` → `messagesTotal`) and compared
+/// with what was listed, so "we have them all" is checked against the source of truth rather than
+/// assumed.
+///
+/// The reading itself runs in batches inside Composio's own sandbox (see read_batch): one call sends
+/// a whole batch of ids, the sandbox fetches the messages straight from Gmail (eight at a time, with
+/// their attachments), packs the result and hands back a download link. That is eighty messages per
+/// round trip through the proxy instead of one, and no answer ever comes back truncated — the big
+/// attachments arrive whole too. If the sandbox route keeps failing, the read falls back to the old
+/// way (one message per call, sixteen in flight) so a broken meta tool never empties the mailbox.
+/// Returns (written, failed): one bad message doesn't stop the sync, the next one retries it.
+/// `done` is called as progress is made, so the caller can show a live count; on a full read it also
+/// carries the date (epoch ms) of the oldest message seen so far.
 pub async fn sync_gmail(route: &Route<'_>, out: &Path, since: Option<&str>, mut done: impl FnMut(usize, usize, Option<u64>)) -> Result<(usize, usize), String> {
     std::fs::create_dir_all(out).map_err(|error| error.to_string())?;
     // Gmail's authoritative count, used to prove the listing reached the end. Only known on the first
@@ -205,24 +232,93 @@ pub async fn sync_gmail(route: &Route<'_>, out: &Path, since: Option<&str>, mut 
             break;
         }
     }
-    let total = ids.len();
-    eprintln!("cornerdesk-shell: gmail listed {total} messages (since {})", since.unwrap_or("the beginning"));
+    eprintln!("cornerdesk-shell: gmail listed {} messages (since {})", ids.len(), since.unwrap_or("the beginning"));
     match mailbox_total {
-        Some(expected) if expected > total => eprintln!(
-            "cornerdesk-shell: WARNING — Gmail counts {expected} messages but only {total} were listed; the rest are retried on the next sync"),
+        Some(expected) if expected > ids.len() => eprintln!(
+            "cornerdesk-shell: WARNING — Gmail counts {expected} messages but only {} were listed; the rest are retried on the next sync", ids.len()),
         Some(expected) => eprintln!("cornerdesk-shell: mailbox complete — {expected} of {expected} messages listed"),
         None => {}
     }
+    // Only what isn't on disk yet: an earlier read (or an interrupted one) leaves its messages alone.
+    let missing: Vec<String> = ids.iter()
+        .filter(|id| !out.join(format!("gmail-{id}.txt")).exists())
+        .cloned().collect();
+    let total = missing.len();
+    eprintln!("cornerdesk-shell: gmail has {total} messages left to read");
     let mut written = 0;
     let mut failed = 0;
     let mut step = 0;
     // The oldest message read so far (its internalDate), so the counter can show how far back the
     // reading has gone. Only shown on a full read: an incremental one starts at the newest message.
     let mut oldest: Option<u64> = None;
-    // Sixteen messages in flight at once. Bigger bursts (the hundred this used to run) trip the
-    // free proxy's and Composio's concurrency limits, and whole batches come back refused; sixteen
-    // keeps the mailbox moving steadily instead. A refused message is retried here — three seconds
-    // then six — before it counts as failed, so a rate limit slows the read down instead of emptying it.
+    // Three batches refused in a row mean the sandbox route is broken for good; the rest of the
+    // mailbox then goes the old way, one message per call.
+    let mut refused = 0;
+    let mut fallback = false;
+    for chunk in missing.chunks(BATCH) {
+        if fallback {
+            break;
+        }
+        let mut attempt = 0;
+        let answer = loop {
+            match read_batch(route, out, chunk).await {
+                answer @ Ok(_) => break answer,
+                Err(error) if attempt < 2 => {
+                    attempt += 1;
+                    tokio::time::sleep(std::time::Duration::from_secs(3 * attempt as u64)).await;
+                    let _ = error;
+                }
+                Err(error) => break Err(error),
+            }
+        };
+        match answer {
+            Ok((batch_written, internal)) => {
+                written += batch_written;
+                // A few messages report an internalDate of zero (or none at all); those never
+                // stand for the oldest message read, so they're left out of the comparison.
+                if let Some(when) = internal.filter(|when| *when > 946_944_000_000) {   // after 2000
+                    if oldest.map_or(true, |oldest| when < oldest) {
+                        oldest = Some(when);
+                    }
+                }
+                refused = 0;
+            }
+            Err(error) => {
+                failed += chunk.len();
+                refused += 1;
+                eprintln!("cornerdesk-shell: a batch of {} Gmail messages couldn't be read: {error}", chunk.len());
+                if refused >= 3 {
+                    fallback = true;
+                }
+            }
+        }
+        step += chunk.len();
+        eprintln!("cornerdesk-shell: gmail reading, {step} of {total}");
+        done(step, total, if since.is_none() { oldest } else { None });
+    }
+    if fallback {
+        eprintln!("cornerdesk-shell: the sandbox route keeps failing; reading the rest one message at a time");
+        let offset = step;
+        let (old_written, old_failed) = sync_gmail_legacy(route, out, &missing, &mut |s, t, o| done(offset + s, t, o)).await?;
+        written += old_written;
+        failed += old_failed;
+    } else {
+        done(step, total, if since.is_none() { oldest } else { None });
+    }
+    if failed > 0 {
+        eprintln!("cornerdesk-shell: gmail sync finished with {failed} unreadable messages (retried next time)");
+    }
+    Ok((written, failed))
+}
+
+/// The old way, kept as the fallback: one call per message, sixteen in flight, each retried twice.
+/// Slower than the sandbox batches but it needs nothing beyond the plain proxy.
+async fn sync_gmail_legacy(route: &Route<'_>, out: &Path, ids: &[String], mut done: impl FnMut(usize, usize, Option<u64>)) -> Result<(usize, usize), String> {
+    let total = ids.len();
+    let mut written = 0;
+    let mut failed = 0;
+    let mut step = 0;
+    let mut oldest: Option<u64> = None;
     let fetches: Vec<_> = ids.iter().map(|id| {
         let id = id.clone();
         async move {
@@ -246,30 +342,221 @@ pub async fn sync_gmail(route: &Route<'_>, out: &Path, since: Option<&str>, mut 
         match answer {
             Ok((true, internal)) => {
                 written += 1;
-                // A few messages report an internalDate of zero (or none at all); those never
-                // stand for the oldest message read, so they're left out of the comparison.
-                if let Some(when) = internal.filter(|when| *when > 946_944_000_000) {   // after 2000
+                if let Some(when) = internal.filter(|when| *when > 946_944_000_000) {
                     if oldest.map_or(true, |oldest| when < oldest) {
                         oldest = Some(when);
                     }
                 }
             }
-            Ok((false, _)) => {}   // already on disk, or nothing to read in it
+            Ok((false, _)) => {}
             Err(error) => {
                 failed += 1;
                 eprintln!("cornerdesk-shell: a Gmail message couldn't be read: {error}");
             }
         }
         if step % 25 == 0 {
-            eprintln!("cornerdesk-shell: gmail reading, {step} of {total}");
-            done(step, total, if since.is_none() { oldest } else { None });
+            done(step, total, oldest);
         }
     }
-    done(step, total, if since.is_none() { oldest } else { None });
-    if failed > 0 {
-        eprintln!("cornerdesk-shell: gmail sync finished with {failed} unreadable messages (retried next time)");
-    }
+    done(step, total, oldest);
     Ok((written, failed))
+}
+
+/// One batch of messages read inside Composio's sandbox: the sandbox fetches each message straight
+/// from Gmail (eight at a time), takes the text and the attachments, packs everything into one
+/// bundle on its file mount and answers with a signed download link for it (no uploading — the
+/// mount hands the file over directly, in about a second). The link is fetched here and unpacked
+/// under `out`. Returns (written, oldest internalDate of the batch).
+async fn read_batch(route: &Route<'_>, out: &Path, ids: &[String]) -> Result<(usize, Option<u64>), String> {
+    let script = batch_script(ids);
+    let data = call_tool(route, "COMPOSIO_REMOTE_WORKBENCH", json!({"code_to_execute": script})).await?;
+    let stdout = data.pointer("/stdout").and_then(Value::as_str).unwrap_or_default().to_string();
+    let line = stdout.lines().rev()
+        .find(|line| line.starts_with("BATCH_RESULT "))
+        .ok_or_else(|| "the sandbox didn't finish the batch".to_string())?;
+    let report: Value = serde_json::from_str(line.trim_start_matches("BATCH_RESULT "))
+        .map_err(|error| format!("the batch report isn't readable: {error}"))?;
+    let url = report.pointer("/s3_url").and_then(Value::as_str)
+        .ok_or_else(|| "the sandbox didn't hand back a download link".to_string())?;
+    let bundle = reqwest::Client::new()
+        .get(url)
+        .send().await.map_err(|error| format!("the batch download can't be reached: {error}"))?
+        .error_for_status().map_err(|error| format!("the batch download failed: {error}"))?
+        .text().await.map_err(|error| format!("the batch download can't be read: {error}"))?;
+    let (written, oldest) = unpack_batch(&bundle, out)?;
+    Ok((written, oldest))
+}
+
+/// The script one batch runs in the sandbox. It gives itself up after eighteen seconds of fetching
+/// (the proxy behind it stops listening at forty-five), then packs and uploads what it has. The text
+/// of each message, its attachments and the dates of the messages read travel as one bundle: records
+/// of `kind|name|length` each followed by a line of base64 (nothing in a mail body can break that).
+fn batch_script(ids: &[String]) -> String {
+    let ids = serde_json::to_string(ids).unwrap_or_else(|_| "[]".to_string());
+    r#"import json, io, contextlib, os, time, base64, re
+from concurrent.futures import ThreadPoolExecutor, as_completed
+IDS = __IDS__
+OUT = "/mnt/files/cb/batch"
+os.system("rm -rf " + OUT)
+os.makedirs(OUT + "/text")
+os.makedirs(OUT + "/att")
+def parse(r):
+    if isinstance(r, str):
+        try: return json.loads(r)
+        except Exception: return r
+    return r
+def call(endpoint, params=None):
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        d, _ = proxy_execute("GET", endpoint, "gmail", query_params=params)
+    return parse(d)
+def b64d(s):
+    return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+def find_body(p):
+    if p.get("mimeType") == "text/plain":
+        d = p.get("body", {}).get("data")
+        if d:
+            t = b64d(d).decode("utf-8", "replace").strip()
+            if t: return t
+    for c in p.get("parts", []):
+        t = find_body(c)
+        if t: return t
+    return ""
+def strip_tags(h):
+    return re.sub(r"<[^>]+>", " ", h)
+def hdrs(p):
+    out = {}
+    for h in p.get("headers", []):
+        n = h.get("name", "")
+        if n not in out: out[n] = h.get("value", "")
+    return out
+def safe(name):
+    s = re.sub(r"[^A-Za-z0-9 ._\-]", "_", name or "").strip(" .")
+    return s or "attachment"
+meta = {}
+counts = {"w": 0, "a": 0}
+errors = []
+budget = {"bytes": 60000000}
+t0 = time.time()
+def grab(mid):
+    try:
+        m = call("https://gmail.googleapis.com/gmail/v1/users/me/messages/" + mid, {"format": "full"})
+        p = m.get("payload")
+        if not p: return
+        if m.get("internalDate"): meta[mid] = m["internalDate"]
+        found = []
+        def walk(x):
+            b = x.get("body", {})
+            if x.get("filename") and b.get("attachmentId") and b.get("size", 0) > 0:
+                found.append((x["filename"], b["attachmentId"], b["size"]))
+            for c in x.get("parts", []): walk(c)
+        walk(p)
+        # Every attachment travels in the batch now: the sandbox downloads straight from Gmail and
+        # the bundle leaves over a signed mount link, so there is no slow upload to wedge anything.
+        # What keeps a cell honest is the time and bundle budgets below: a message whose attachments
+        # don't fit waits for a later batch instead of stalling this one.
+        pending = [(fn, aid, size) for fn, aid, size in found if size <= 25000000]
+        # A message whose small attachments can't come down inside the time or the bundle budget
+        # keeps its text file unwritten on purpose: it stays "left to read" and a later batch takes
+        # it whole.
+        if pending and (time.time() - t0 > 28 or budget["bytes"] <= 0): return
+        body = find_body(p)
+        if not body:
+            d = p.get("body", {}).get("data")
+            if d: body = strip_tags(b64d(d).decode("utf-8", "replace"))
+        for fn, aid, size in pending:
+            att = call("https://gmail.googleapis.com/gmail/v1/users/me/messages/" + mid + "/attachments/" + aid)
+            data = att.get("data") if isinstance(att, dict) else None
+            if not data: continue
+            d = OUT + "/att/" + mid
+            os.makedirs(d, exist_ok=True)
+            with open(d + "/" + safe(fn), "wb") as f: f.write(b64d(data))
+            budget["bytes"] -= size
+            counts["a"] += 1
+        if body.strip():
+            h = hdrs(p)
+            txt = "From: " + h.get("From", "") + "\nSubject: " + h.get("Subject", "") + "\nDate: " + h.get("Date", "") + "\n\n" + body
+            with open(OUT + "/text/gmail-" + mid + ".txt", "w", encoding="utf-8") as f: f.write(txt)
+            counts["w"] += 1
+    except Exception as e:
+        errors.append(mid + ": " + str(e)[:80])
+with ThreadPoolExecutor(max_workers=8) as ex:
+    futs = []
+    for mid in IDS:
+        if time.time() - t0 > 15: break
+        futs.append(ex.submit(grab, mid))
+    for f in as_completed(futs): f.result()
+with open(OUT + "/meta.json", "w") as f: json.dump(meta, f)
+bundle = "/mnt/files/cb/bundle.txt"
+with open(bundle, "w") as f:
+    for root, _, files in os.walk(OUT):
+        for fn in files:
+            p = os.path.join(root, fn)
+            rel = os.path.relpath(p, OUT).replace(os.sep, "/")
+            with open(p, "rb") as fh: data = fh.read()
+            b64 = base64.b64encode(data).decode()
+            if rel.startswith("text/"): kind, name = "T", rel[len("text/"):]
+            elif rel == "meta.json": kind, name = "M", ""
+            else: kind, name = "A", rel[len("att/"):]
+            f.write(kind + "|" + name + "|" + str(len(b64)) + "\n" + b64 + "\n")
+url = None
+try:
+    url, err = get_mount_file_url(bundle)
+except Exception:
+    url = None
+os.system("rm -rf " + OUT)
+print("BATCH_RESULT " + json.dumps({"s3_url": url, "written": counts["w"], "att": counts["a"], "seconds": round(time.time() - t0, 1), "errors": errors[:5]}))"#
+        .replace("__IDS__", &ids)
+        .to_string()
+}
+
+/// Unpacks a batch bundle: records of `kind|name|length` followed by one line of base64. The text
+/// records (T) go into `out`, the attachment records (A) into `out/attachments`, and the dates come
+/// out of the meta record (M). Returns (written, oldest internalDate).
+fn unpack_batch(bundle: &str, out: &Path) -> Result<(usize, Option<u64>), String> {
+    let mut lines = bundle.lines();
+    let mut written = 0;
+    let mut oldest: Option<u64> = None;
+    while let Some(header) = lines.next() {
+        let mut parts = header.splitn(3, '|');
+        let (Some(kind), Some(name), Some(length)) = (parts.next(), parts.next(), parts.next()) else { continue };
+        let length: usize = length.trim().parse().map_err(|error| format!("the batch record header isn't readable: {error}"))?;
+        let Some(data) = lines.next() else { break };
+        if data.chars().count() != length {
+            continue;   // a cut record: the batch is retried from scratch on the next sync
+        }
+        use base64::Engine;
+        let bytes = base64::engine::general_purpose::STANDARD.decode(data.as_bytes()).unwrap_or_default();
+        match kind {
+            "T" => {
+                let target = out.join(name);
+                if let Some(parent) = target.parent() {
+                    std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+                }
+                std::fs::write(&target, &bytes).map_err(|error| error.to_string())?;
+                written += 1;
+            }
+            "A" => {
+                if name.contains("..") { continue; }
+                let target = out.join("attachments").join(name);
+                if let Some(parent) = target.parent() {
+                    std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+                }
+                std::fs::write(&target, &bytes).map_err(|error| error.to_string())?;
+            }
+            "M" => {
+                if let Ok(meta) = serde_json::from_slice::<std::collections::BTreeMap<String, String>>(&bytes) {
+                    for when in meta.values().filter_map(|when| when.parse::<u64>().ok()).filter(|when| *when > 946_944_000_000) {
+                        if oldest.map_or(true, |oldest| when < oldest) {
+                            oldest = Some(when);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok((written, oldest))
 }
 
 /// The attachments the messages hold, written under `out/attachments/<message-id>/` so the indexer
@@ -614,7 +901,7 @@ pub async fn sync_drive(route: &Route<'_>, out: &Path) -> Result<usize, String> 
         if let Some(token) = &page {
             endpoint.push_str(&format!("&pageToken={token}"));
         }
-        let list = proxy(route, "drive", &endpoint, "GET", &[], None).await?;
+        let list = proxy(route, "googledrive", &endpoint, "GET", &[], None).await?;
         files.extend(list.pointer("/files").and_then(Value::as_array).cloned().unwrap_or_default());
         page = list.pointer("/nextPageToken").and_then(Value::as_str).map(str::to_string);
         if page.is_none() {
@@ -634,7 +921,7 @@ pub async fn sync_drive(route: &Route<'_>, out: &Path) -> Result<usize, String> 
                 (format!("https://www.googleapis.com/drive/v3/files/{id}/export?mimeType=text/plain"), "txt"),
             _ => continue,
         };
-        let text = match proxy(route, "drive", &export, "GET", &[], None).await? {
+        let text = match proxy(route, "googledrive", &export, "GET", &[], None).await? {
             Value::String(text) => text,
             _ => continue,
         };
@@ -651,6 +938,77 @@ pub async fn sync_drive(route: &Route<'_>, out: &Path) -> Result<usize, String> 
         written += 1;
     }
     Ok(written)
+}
+
+/// OneDrive's "My files", however many folders deep, under `out` — the folders kept as subfolders.
+/// Graph lists the drive two hundred items at a time and the folders are walked into; each file comes
+/// down through its /content link. A file too big to come back whole, or one whose bytes arrive in a
+/// shape that isn't text, is counted and left: the proxy carries text, and the indexer reads the
+/// text files like any other. Returns (written, left behind).
+pub async fn sync_onedrive(route: &Route<'_>, out: &Path) -> Result<(usize, usize), String> {
+    std::fs::create_dir_all(out).map_err(|error| error.to_string())?;
+    // (path under the drive, item id, size in bytes)
+    let mut files: Vec<(String, String, u64)> = Vec::new();
+    // Folders left to walk: (path under the drive, item id — empty id is the drive root). Walking by
+    // id keeps the folder names out of the URL, whatever they contain.
+    let mut folders: Vec<(String, String)> = vec![(String::new(), String::new())];
+    let mut walked = 0;
+    while let Some((folder, folder_id)) = folders.pop() {
+        walked += 1;
+        if walked > 2_000 { break; }
+        let mut endpoint = if folder_id.is_empty() {
+            String::from("https://graph.microsoft.com/v1.0/me/drive/root/children?$select=id,name,size,folder&$top=200")
+        } else {
+            format!("https://graph.microsoft.com/v1.0/me/drive/items/{folder_id}/children?$select=id,name,size,folder&$top=200")
+        };
+        loop {
+            let list = proxy(route, "one_drive", &endpoint, "GET", &[], None).await?;
+            for item in list.pointer("/value").and_then(Value::as_array).cloned().unwrap_or_default() {
+                let Some(id) = item.get("id").and_then(Value::as_str) else { continue };
+                let name = safe_name(item.get("name").and_then(Value::as_str).unwrap_or(id));
+                let relative = if folder.is_empty() { name.clone() } else { format!("{folder}/{name}") };
+                if item.get("folder").is_some() {
+                    folders.push((relative, id.to_string()));
+                } else {
+                    let size = item.pointer("/size").and_then(Value::as_u64).unwrap_or(0);
+                    files.push((relative, id.to_string(), size));
+                }
+            }
+            match list.pointer("/@odata.nextLink").and_then(Value::as_str) {
+                Some(next) => endpoint = next.to_string(),
+                None => break,
+            }
+        }
+    }
+    eprintln!("cornerdesk-shell: onedrive listed {} files", files.len());
+    let mut written = 0;
+    let mut left = 0;
+    for (relative, id, size) in &files {
+        let target = out.join(relative);
+        if target.exists() { continue; }   // down from an earlier pass
+        if *size > 20_000_000 {
+            left += 1;
+            continue;
+        }
+        let content = proxy(route, "one_drive", &format!("https://graph.microsoft.com/v1.0/me/drive/items/{id}/content"), "GET", &[], None).await?;
+        let text = match &content {
+            Value::String(text) => text.clone(),
+            // Too big to come back inline, or a shape the proxy can't carry: left for a later pass.
+            _ => { left += 1; continue; }
+        };
+        // Binary bytes through a JSON string lose their shape; only text-like files are written.
+        if text.chars().take(4_096).any(|character| character.is_control() && !matches!(character, '\n' | '\r' | '\t')) {
+            left += 1;
+            continue;
+        }
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        }
+        std::fs::write(&target, text.as_bytes()).map_err(|error| error.to_string())?;
+        written += 1;
+    }
+    eprintln!("cornerdesk-shell: onedrive done — {written} written, {left} left behind");
+    Ok((written, left))
 }
 
 /// The first text/plain part of a MIME tree, decoded.
