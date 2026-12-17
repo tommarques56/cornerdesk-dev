@@ -1,5 +1,6 @@
 import CornerKit
 import Foundation
+import LlamaRuntime
 
 /// What the menubar shows about the index.
 nonisolated struct EngineStatus: Sendable, Equatable {
@@ -162,6 +163,11 @@ nonisolated final class Engine: @unchecked Sendable {
 
     // Any thread, under `lock`: the newest text typed, so embed-ahead requests that went stale are skipped.
     private var newestTyped: String?
+
+    // Any thread, under `chatLock`: the chat model (Qwen3), loaded once and kept between questions (reloading 2.5 GB
+    /// costs seconds).
+    private var chat: LlamaChat?
+    private let chatLock = NSLock()
 
     // Any thread, under `lock`
     private let lock = NSLock()
@@ -886,6 +892,97 @@ nonisolated final class Engine: @unchecked Sendable {
                 continuation.resume(returning: (try? (code ? codeSearcher : searcher)?.text(ofSegment: id)) ?? nil)
             }
         }
+    }
+
+    // MARK: Asking (the chat model over the index)
+
+    /// The answer to a question: its whole text, the files behind it, and how it ended (stopped at Escape, a new
+    /// question, or Stop, or through to the end).
+    struct AskAnswer: Sendable {
+        struct Source: Sendable {
+            let path: String
+            let kind: String
+            let segment: Int64
+        }
+        let answer: String
+        let sources: [Source]
+        let stopped: Bool
+    }
+
+    /// Why a question couldn't be answered.
+    enum AskError: Error {
+        /// The chat model (Qwen3) isn't downloaded yet: the panel offers its one-time download.
+        case modelMissing
+        /// Nothing to ask about.
+        case emptyQuestion
+    }
+
+    /// One question, answered over the index: the best matches retrieved exactly as a search retrieves them (limit 8),
+    /// their passages handed to the chat model (Qwen3), the answer streamed through `onToken` as it's made. The whole
+    /// answer and its sources come back when it's done; `AskError.modelMissing` when Qwen3 isn't downloaded yet.
+    /// `isCancelled` is asked before every token, so Stop, Escape, or a new question ends the answer at its next word.
+    /// The callbacks run off the main thread (the caller hops to wherever it needs to be); generation itself runs on
+    /// a background queue, the model staying loaded between questions.
+    func ask(question: String, code: Bool, onState: @escaping @Sendable (String) -> Void,
+             onToken: @escaping @Sendable (String) -> Void,
+             isCancelled: @escaping @Sendable () -> Bool) async throws -> AskAnswer {
+        let questionText = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !questionText.isEmpty else { throw AskError.emptyQuestion }
+        onState("searching")
+        let vector = await embedQuery(questionText, code: code)
+        guard !isCancelled() else { throw CancellationError() }
+        let hits = await search(questionText, vector: vector, prefixLast: false, limit: 8, code: code)
+        // The passages to answer from: the best match of each file, cut to what fits the context beside the question.
+        var passages: [String] = []
+        var sources: [AskAnswer.Source] = []
+        for hit in hits.prefix(6) {
+            let body = (await text(ofSegment: hit.segmentID, code: code)) ?? hit.excerpt ?? ""
+            let cut = body.prefix(1600)
+            guard !cut.isEmpty else { continue }
+            passages.append("[\(sources.count + 1)] \(hit.path)\n\(cut)")
+            sources.append(AskAnswer.Source(path: hit.path, kind: hit.kind.rawValue, segment: hit.segmentID))
+        }
+        guard !isCancelled() else { throw CancellationError() }
+        guard LlamaChatModels.locate() != nil else { throw AskError.modelMissing }
+        let (answer, stopped): (String, Bool) = try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    let chat = try self.loadedChat(onState: onState)
+                    onState("generating")
+                    let system = "You are CornerDesk's assistant, answering from the person's own files. Answer in "
+                        + "the language of the question. Use the excerpts when they hold the answer, and name the "
+                        + "files you use by their path. When they don't hold it, say so plainly instead of guessing. "
+                        + "Be brief: a few sentences, more only when the question asks for detail."
+                    var asked = questionText
+                    if !passages.isEmpty {
+                        asked += "\n\nExcerpts from the person's files:\n\n" + passages.joined(separator: "\n\n")
+                    }
+                    let messages: [(role: String, content: String)] = [("system", system), ("user", asked)]
+                    let answer = try chat.ask(messages: messages, maxTokens: 900, onToken: onToken,
+                                              isCancelled: isCancelled)
+                    continuation.resume(returning: (answer, isCancelled()))
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+        return AskAnswer(answer: answer, sources: sources, stopped: stopped)
+    }
+
+    /// The chat model, loaded once and kept (a reload of 2.5 GB costs seconds); the first question pays the load,
+    /// told through `onState` as "loading". Throws `WorkerError.notFound` when the model isn't there (checked before,
+    /// in `ask`).
+    private func loadedChat(onState: (@Sendable (String) -> Void)?) throws -> LlamaChat {
+        chatLock.lock()
+        let loaded = chat
+        chatLock.unlock()
+        if let loaded { return loaded }
+        onState?("loading")
+        let fresh = try LlamaChat.load(log: indexDirectory.appendingPathComponent("worker-query.log"))
+        chatLock.lock()
+        chat = fresh
+        chatLock.unlock()
+        return fresh
     }
 
     // MARK: Index overview (main window)

@@ -27,7 +27,8 @@ final class AppController {
 
     init(settings: AppSettings) {
         let download = ModelDownload(folder: settings.modelsDirectory)
-        let model = AppModel(settings: settings, download: download)
+        let chatDownload = ChatModelDownload(folder: settings.modelsDirectory)
+        let model = AppModel(settings: settings, download: download, chatDownload: chatDownload)
         var engineRef: Engine?
         let power = PowerPolicy(indexOnBattery: settings.indexOnBattery) { blocker in
             engineRef?.setBackfillBlocker(blocker)

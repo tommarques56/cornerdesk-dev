@@ -58,33 +58,18 @@ struct SearchPanelView: View {
     @ViewBuilder private var content: some View {
         if controller.phase == .codeHint || controller.phase == .codeOff {
             CodeHint(controller: controller)
-        } else if controller.results.isEmpty {
-            VStack(spacing: 8) {
-                if controller.phase == .words {
-                    Text("Searching…").foregroundStyle(.secondary)
-                } else if !controller.model.hasFolders {
-                    Text("No folders chosen yet").font(.system(size: 15, weight: .semibold))
-                    Text("CornerDesk only searches the folders you pick.").foregroundStyle(.secondary)
-                    Button("Choose Folders…") { controller.chooseFolders() }
-                        .padding(.top, 4)
-                } else if controller.isCode {
-                    Text("No good matches in your code").font(.system(size: 15, weight: .semibold))
-                    Text("Try saying what the code does, or a name that's in it.").foregroundStyle(.secondary)
-                } else {
-                    Text("No good matches").font(.system(size: 15, weight: .semibold))
-                    Text("Try what you'd see or hear in it, or words you remember from it.")
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .font(.system(size: 13))
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
+            // The list is there whenever there's something to ask about, even with no results: a question can be
+            // answered even where nothing matches well (the ✦ row). What the pane says beside it depends on the
+            // selection: the answer, the preview, or the message below.
             HStack(spacing: 0) {
                 ResultList(controller: controller)
                     .frame(width: SearchPanelController.listWidth)
                 Divider()
                 Group {
-                    if let row = controller.selectedRow {
+                    if let ask = controller.ask {
+                        AnswerPane(controller: controller, ask: ask)
+                    } else if let row = controller.selectedRow {
                         VStack(alignment: .leading, spacing: 10) {
                             PreviewPane(row: row, imageSize: CGSize(width: 410, height: 214),
                                         open: { controller.openSelected() })
@@ -93,6 +78,8 @@ struct SearchPanelView: View {
                         }
                     } else if controller.selection == SearchPanelController.weakerToggle {
                         WeakerExplainer(count: controller.results.weaker.count, expanded: controller.showWeaker)
+                    } else {
+                        NoResults(controller: controller)
                     }
                 }
                 .padding(16)
@@ -119,6 +106,9 @@ struct SearchPanelView: View {
     /// The keys, saying where ↩ and Space go for a page or moment: "↩ Open at 0:06   ␣ Quick Look at 0:06", and for
     /// code, at which line: "↩ Open in Zed at line 12".
     private var keysText: String {
+        if controller.selection == SearchPanelController.askRow {
+            return "↩ Ask"
+        }
         let row = controller.selectedRow
         if let row, row.kind == .code {
             let line = row.segment == .lines ? " at line \(row.codeLine)" : ""
@@ -130,6 +120,14 @@ struct SearchPanelView: View {
 
     private var statusText: String {
         if let note = controller.note { return note }
+        // The question's state says first: the footer follows it, as the shell's does.
+        if let ask = controller.ask {
+            switch ask.phase {
+            case .searching, .loading, .generating: return "Answering your question…"
+            case .done where !ask.text.isEmpty: return "Answered from your files"
+            default: break
+            }
+        }
         switch controller.phase {
         case .words:
             return controller.encoder == .starting ? "Matching words; meaning search is warming up…" : "Matching words…"
@@ -157,6 +155,13 @@ private struct ResultList: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 1) {
+                    if let question = controller.askQuestion {
+                        AskRow(question: question, selected: controller.selection == SearchPanelController.askRow)
+                            .id(SearchPanelController.askRow)
+                            .onTapGesture(count: 2) { controller.startAsk() }
+                            .onTapGesture { controller.selectAsk() }
+                            .padding(.top, 4)
+                    }
                     ForEach(controller.results.groups) { group in
                         GroupHeader(title: group.kind.title)
                         ForEach(group.rows) { row in
@@ -316,6 +321,165 @@ private struct WeakerExplainer: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 260)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// "✦ Ask CornerDesk" with the question under it: the first selectable row; ↩ (or a second click) has Qwen3 answer
+/// it over the best matches.
+private struct AskRow: View {
+    let question: String
+    let selected: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text("✦")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Brand.gradient)
+                .frame(width: 36, height: 36)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Ask CornerDesk")
+                    .font(.system(size: 13, weight: .semibold))
+                Text(question)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .fill(selected ? Color.accentColor.opacity(0.24) : Color.clear))
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Ask CornerDesk, \(question)")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// The answer in the preview pane: the question's status, the answer as it streams in, the files it leaned on (a
+/// chip opens the file), and Stop while it's under way.
+private struct AnswerPane: View {
+    let controller: SearchPanelController
+    let ask: AskState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 7) {
+                Text("✦")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Brand.gradient)
+                Text("CornerDesk")
+                    .font(.system(size: 13, weight: .semibold))
+                if !ask.statusText.isEmpty {
+                    Text(ask.statusText)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            switch ask.phase {
+            case .missingModel:
+                Text("Qwen3 isn't on this computer yet").font(.system(size: 15, weight: .semibold))
+                Text("It answers your questions from your files, and runs on this computer (nothing is uploaded). "
+                     + "It's a one-time download of about 2.5 GB.")
+                    .foregroundStyle(.secondary)
+                if let error = ask.error {
+                    Text(error).font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+                Button("Download Qwen3") { controller.downloadChatModel() }
+                    .padding(.top, 4)
+            case .downloading where controller.model.chatDownload.isInstalled:
+                Text("Qwen3 is ready").font(.system(size: 15, weight: .semibold))
+                Text("Press ↩ on Ask CornerDesk to ask again.").foregroundStyle(.secondary)
+                Button("Ask again") { controller.startAsk() }
+                    .padding(.top, 4)
+            case .downloading:
+                Text("Downloading Qwen3 " + controller.model.chatDownload.progressText)
+                    .font(.system(size: 13))
+                ProgressView(value: controller.model.chatDownload.fraction)
+                    .frame(maxWidth: 260)
+            case .ready:
+                Text("Qwen3 is ready").font(.system(size: 15, weight: .semibold))
+                Text("Press ↩ on Ask CornerDesk to ask again.").foregroundStyle(.secondary)
+                Button("Ask again") { controller.startAsk() }
+                    .padding(.top, 4)
+            case .failed:
+                Text("The answer didn't come through").font(.system(size: 15, weight: .semibold))
+                if let error = ask.error {
+                    Text(error).font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+            default:   // searching, loading, generating, done
+                ScrollView {
+                    Text(ask.text.isEmpty ? (ask.phase == .done ? "(no answer)" : "…") : ask.text)
+                        .font(.system(size: 13))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if !ask.sources.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("From your files:")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 100, maximum: 190), spacing: 6)],
+                                  alignment: .leading, spacing: 6) {
+                            ForEach(ask.sources) { source in
+                                Button {
+                                    controller.openSource(source.path)
+                                } label: {
+                                    Text((source.path as NSString).lastPathComponent)
+                                        .font(.system(size: 11, weight: .medium))
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(Capsule().fill(Color.primary.opacity(0.07)))
+                                }
+                                .buttonStyle(.plain)
+                                .help(source.path)
+                            }
+                        }
+                    }
+                }
+                if ask.phase == .searching || ask.phase == .loading || ask.phase == .generating {
+                    Button("Stop") { controller.stopAsk() }
+                        .controlSize(.small)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+}
+
+/// What the pane says when nothing is selected yet: searching, no folders, or no good matches (the list beside it
+/// holds at least the ✦ ask row).
+private struct NoResults: View {
+    let controller: SearchPanelController
+
+    var body: some View {
+        VStack(spacing: 8) {
+            if controller.phase == .words {
+                Text("Searching…").foregroundStyle(.secondary)
+            } else if !controller.model.hasFolders {
+                Text("No folders chosen yet").font(.system(size: 15, weight: .semibold))
+                Text("CornerDesk only searches the folders you pick.").foregroundStyle(.secondary)
+                Button("Choose Folders…") { controller.chooseFolders() }
+                    .padding(.top, 4)
+            } else if controller.isCode {
+                Text("No good matches in your code").font(.system(size: 15, weight: .semibold))
+                Text("Try saying what the code does, or a name that's in it.").foregroundStyle(.secondary)
+            } else {
+                Text("No good matches").font(.system(size: 15, weight: .semibold))
+                Text("Try what you'd see or hear in it, or words you remember from it.")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .font(.system(size: 13))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

@@ -356,3 +356,244 @@ nonisolated func bytes(_ count: Int64) -> String {
     ByteCountFormatter.string(fromByteCount: count, countStyle: .file)
 }
 
+/// The chat model (Qwen3, 2.5 GB) on its own: kept out of `ModelFiles.all` (the embedding model downloads without
+/// it), so it gets its own download when the panel offers it ("Ask CornerDesk" before Qwen3 is in). The same rules
+/// as `ModelDownload`: resumable through its `.partial`, checked (size, SHA-256) before it gets its real name,
+/// network problems retried by themselves, and a file already in the Hugging Face cache copied from there instead.
+@Observable
+final class ChatModelDownload {
+    enum Phase: Equatable {
+        case needed            // not downloaded, waiting for the go-ahead
+        case downloading
+        case verifying
+        case retrying(String)  // a network problem: tries again by itself
+        case failed(String)    // needs the user
+        case ready
+    }
+
+    private(set) var phase: Phase
+    /// Bytes on disk for this file, what an earlier run left included.
+    private(set) var received: Int64 = 0
+    private(set) var bytesPerSecond: Double = 0
+    let file = ModelFiles.ChatModel.file
+    let folder: URL
+
+    @ObservationIgnored var onReady: () -> Void = {}
+    @ObservationIgnored private var fetcher: FileFetcher?
+    @ObservationIgnored private var retryWork: DispatchWorkItem?
+    @ObservationIgnored private var failuresInARow = 0
+    @ObservationIgnored private var failedChecks = 0
+    @ObservationIgnored private var samples: [(time: Date, bytes: Int64)] = []
+    @ObservationIgnored private var fileStarted = Date()
+    @ObservationIgnored private var attempt = 0
+
+    init(folder: URL) {
+        self.folder = folder
+        received = size(of: folder.appendingPathComponent(file.name))
+        phase = received == file.bytes ? .ready : .needed
+    }
+
+    var isInstalled: Bool { phase == .ready }
+    var isActive: Bool {
+        switch phase {
+        case .downloading, .verifying, .retrying: true
+        default: false
+        }
+    }
+    var fraction: Double { min(1, Double(received) / Double(file.bytes)) }
+
+    /// "42% · about 1 min left", "Checking the download…", "Waiting for the network…"
+    var progressText: String {
+        switch phase {
+        case .needed: return "Not downloaded yet"
+        case .downloading:
+            let percent = "\(Int((fraction * 100).rounded(.down)))%"
+            guard bytesPerSecond > 0 else { return percent }
+            let left = Double(file.bytes - received) / bytesPerSecond
+            return percent + " · " + (left < 50 ? "less than a minute left" : "about \(roughDuration(left)) left")
+        case .verifying: return "Checking the download…"
+        case .retrying: return "Waiting for the network…"
+        case .failed(let message): return message
+        case .ready: return "Ready"
+        }
+    }
+
+    /// Starts or retries; does nothing while it runs (waiting for the network included) or once it's installed.
+    func start() {
+        switch phase {
+        case .ready, .downloading, .verifying: return
+        default: break
+        }
+        guard fetcher == nil else { return }   // one download at a time: two would write the same .partial
+        retryWork?.cancel()
+        failedChecks = 0
+        next()
+    }
+
+    private func next() {
+        let destination = folder.appendingPathComponent(file.name)
+        guard !FileManager.default.fileExists(atPath: destination.path) else {
+            phase = .ready
+            received = file.bytes
+            log("chat model: ready in \(tildePath(folder.path))")
+            onReady()
+            return
+        }
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            var folder = self.folder
+            try folder.setResourceValues(values)
+        } catch {
+            phase = .failed("Can't create \(tildePath(folder.path))")
+            log("chat model: can't create \(folder.path): \(error)")
+            return
+        }
+        let needed = file.bytes - partialBytes() + 200_000_000
+        if let free = freeSpace(), free < needed {
+            phase = .failed("Needs \(bytes(needed)) free on this disk")
+            log("chat model: needs \(bytes(needed)) free, \(bytes(free)) is free")
+            return
+        }
+        if let cached = ModelFiles.cachedCopy(of: file) {
+            phase = .verifying
+            let partial = folder.appendingPathComponent(file.name + ".partial")
+            DispatchQueue.global(qos: .utility).async {
+                try? FileManager.default.removeItem(at: partial)
+                let copied = (try? FileManager.default.copyItem(at: cached, to: partial)) != nil
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    log("chat model: " + (copied ? "copied from the Hugging Face cache"
+                                                : "is in the Hugging Face cache but couldn't be copied"))
+                    if copied {
+                        self.fileStarted = Date()
+                        self.finished(.downloaded(partial))
+                    } else {
+                        self.download()
+                    }
+                }
+            }
+            return
+        }
+        download()
+    }
+
+    private func download() {
+        let resumeAt = partialBytes()
+        log("chat model: downloading \(file.name)" + (resumeAt > 0 ? " from \(bytes(resumeAt)) (resumed)" : ""))
+        phase = .downloading
+        fileStarted = Date()
+        samples = []
+        attempt += 1
+        let current = attempt   // callbacks from an earlier attempt are ignored
+        let fetcher = FileFetcher(file: file, folder: folder, progress: { [weak self] written in
+            DispatchQueue.main.async { [weak self] in
+                guard let self, attempt == current else { return }
+                self.progress(written)
+            }
+        }, waiting: {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, attempt == current else { return }
+                self.phase = .retrying("Waiting for a network connection")
+                log("chat model: waiting for a network connection")
+            }
+        }, done: { [weak self] outcome in
+            DispatchQueue.main.async { [weak self] in
+                guard let self, attempt == current else { return }
+                self.finished(outcome)
+            }
+        })
+        self.fetcher = fetcher
+        fetcher.start()
+    }
+
+    private func progress(_ onDisk: Int64) {
+        if phase != .downloading { phase = .downloading }
+        if onDisk > received { failuresInARow = 0 }   // bytes came: the link works again (a failure reports too)
+        received = onDisk
+        let now = Date()
+        samples.append((now, onDisk))
+        samples.removeAll { now.timeIntervalSince($0.time) > 6 }
+        if let first = samples.first, now.timeIntervalSince(first.time) >= 1 {
+            bytesPerSecond = Double(onDisk - first.bytes) / now.timeIntervalSince(first.time)
+        }
+    }
+
+    private func finished(_ outcome: FileFetcher.Outcome) {
+        fetcher = nil
+        switch outcome {
+        case .downloaded(let partial):
+            let seconds = Date().timeIntervalSince(fileStarted)
+            phase = .verifying
+            let started = Date()
+            DispatchQueue.global(qos: .utility).async { [folder, file] in
+                let size = FileFetcher.size(of: partial)
+                let hash = size == file.bytes ? try? ModelFiles.sha256(of: partial) : nil
+                let good = hash == file.sha256
+                if good {
+                    let destination = folder.appendingPathComponent(file.name)
+                    try? FileManager.default.removeItem(at: destination)
+                    try? FileManager.default.moveItem(at: partial, to: destination)
+                } else {
+                    try? FileManager.default.removeItem(at: partial)
+                }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    log("chat model: \(file.name) \(good ? "checked" : "FAILED its check (\(size) of \(file.bytes) bytes)") in "
+                        + "\(ms(since: started)), downloaded in \(String(format: "%.1f s", seconds))")
+                    if good {
+                        self.received = self.file.bytes
+                        self.phase = .ready
+                        self.onReady()
+                    } else {
+                        self.received = 0
+                        self.failedChecks += 1
+                        if self.failedChecks >= 2 {
+                            self.phase = .failed("The download was damaged twice. Try again later.")
+                        } else {
+                            self.next()
+                        }
+                    }
+                }
+            }
+        case .failed(let message, let retry):
+            received = partialBytes()
+            bytesPerSecond = 0
+            guard retry else {
+                phase = .failed(message)
+                log("chat model: stopped: \(message)")
+                return
+            }
+            let delays: [Double] = [2, 5, 15, 30]
+            let delay = delays[min(failuresInARow, delays.count - 1)]
+            failuresInARow += 1
+            phase = .retrying(message)
+            log("chat model: \(message.trimmingCharacters(in: CharacterSet(charactersIn: "."))); trying again in \(Int(delay)) s")
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, case .retrying = phase else { return }
+                self.next()
+            }
+            retryWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        }
+    }
+
+    private func partialBytes() -> Int64 {
+        size(of: folder.appendingPathComponent(file.name + ".partial"))
+    }
+
+    private func size(of url: URL) -> Int64 {
+        FileFetcher.size(of: url)
+    }
+
+    private func freeSpace() -> Int64? {
+        var url = folder
+        while !FileManager.default.fileExists(atPath: url.path), url.pathComponents.count > 1 {
+            url.deleteLastPathComponent()
+        }
+        return try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+            .volumeAvailableCapacityForImportantUsage
+    }
+}
+

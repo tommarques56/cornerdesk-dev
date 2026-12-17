@@ -8,12 +8,15 @@ final class AppModel {
     var settings: AppSettings
     var hotkey: KeyCombo?
     let download: ModelDownload
+    /// The chat model (Qwen3), downloaded on its own when the panel offers it ("Ask CornerDesk").
+    let chatDownload: ChatModelDownload
     /// A newer CornerDesk the daily check found ("0.6.1"), until you open it (`Updates`).
     var updateAvailable: String?
 
-    init(settings: AppSettings, download: ModelDownload) {
+    init(settings: AppSettings, download: ModelDownload, chatDownload: ChatModelDownload) {
         self.settings = settings
         self.download = download
+        self.chatDownload = chatDownload
     }
 
     var hasFolders: Bool { !settings.roots.isEmpty }

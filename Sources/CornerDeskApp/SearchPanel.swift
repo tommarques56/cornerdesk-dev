@@ -1,5 +1,6 @@
 import AppKit
 import CornerKit
+import LlamaRuntime
 import Observation
 import Quartz
 import SwiftUI
@@ -11,6 +12,60 @@ enum SearchPhase: Equatable {
     case wordsOnly   // final, but there's no meaning search (the model is downloading, or the encoder failed)
     case codeHint    // "code:" and nothing yet: what to type
     case codeOff     // "code:" without code folders: how to turn code search on
+}
+
+/// The question being answered by the chat model (Qwen3), or its answer once done: what the ✦ "Ask CornerDesk" row
+/// starts, and what the preview pane shows while it goes and after.
+@Observable
+final class AskState {
+    enum Phase: Equatable {
+        case searching      // looking through the files for the answer
+        case loading        // waking Qwen3 up (the first answer only; the model stays loaded after)
+        case generating     // the answer is streaming in
+        case done           // the whole answer is here
+        case missingModel   // Qwen3 isn't downloaded: offer its one-time download
+        case downloading    // that download is under way
+        case ready          // Qwen3 has downloaded: ↩ asks again
+        case failed         // the answer didn't come through
+    }
+
+    /// A file the answer leaned on: a chip in the pane opens it.
+    struct Source: Identifiable, Equatable {
+        let path: String
+        let kind: String
+        let segment: Int64
+        var id: String { path }
+    }
+
+    var phase: Phase = .searching
+    /// The question as typed (the ✦ row's subtitle).
+    var question = ""
+    /// The answer's pieces, as they arrive (the whole answer once it's done).
+    var text = ""
+    var sources: [Source] = []
+    /// Stopped at Escape, a new question, or Stop: what's streamed is all there was.
+    var stopped = false
+    var error: String?
+
+    /// "Looking through your files…", "Waking Qwen3 up (first answer only)…", "Answering…", "Stopped".
+    var statusText: String {
+        switch phase {
+        case .searching: "Looking through your files…"
+        case .loading: "Waking Qwen3 up (first answer only)…"
+        case .generating: "Answering…"
+        case .done: stopped ? "Stopped" : ""
+        case .missingModel, .downloading, .ready, .failed: ""
+        }
+    }
+}
+
+/// The answer's stop flag: Stop, the first Escape, or a new question sets it; the engine's generation asks it before
+/// every token, so the answer ends at its next word.
+final class AskCancellation: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stopped = false
+    func stop() { lock.withLock { stopped = true } }
+    var isStopped: Bool { lock.withLock { stopped } }
 }
 
 /// The hotkey panel: type, see results grouped by kind with the selected one previewed big on the right, and open /
@@ -32,6 +87,10 @@ final class SearchPanelController {
     static let fadeOut: TimeInterval = 0.12
     /// The selectable row that folds and unfolds the weaker matches.
     static let weakerToggle = "\u{0}weaker"
+    /// The selectable row that asks the question with the chat model (✦ "Ask CornerDesk"), first in the list.
+    static let askRow = "\u{0}ask"
+    /// The panel at its tallest, for an answer: it reads better than a squeezed one.
+    static let askHeight: CGFloat = 640
 
     var query = "" {
         didSet { if query != oldValue { queryChanged() } }
@@ -43,6 +102,11 @@ final class SearchPanelController {
     /// The query is a search of code ("code: …"): the code index, and nothing else.
     private(set) var isCode = false
     private(set) var note: String?
+    /// The question the ✦ row would ask (nil: nothing typed to ask about); set and cleared with the query.
+    private(set) var askQuestion: String?
+    /// The question under way, or its answer once done (nil: none). A new query ends it.
+    private(set) var ask: AskState?
+    @ObservationIgnored private var askCancellation: AskCancellation?
     var encoder: EngineStatus.Encoder { model.status.encoder }
 
     @ObservationIgnored let model: AppModel
@@ -82,9 +146,11 @@ final class SearchPanelController {
     var isVisible: Bool { window?.isVisible == true && !fading }
     var windowNumber: Int { window?.windowNumber ?? 0 }
     var isPreviewing: Bool { QLPreviewPanel.sharedPreviewPanelExists() && QLPreviewPanel.shared().isVisible }
-    /// The selectable rows in order: strong results group by group, the fold, then the weaker ones if unfolded.
+    /// The selectable rows in order: the ask row when there's a question, then strong results group by group, the
+    /// fold, then the weaker ones if unfolded.
     var rowIDs: [String] {
-        results.groups.flatMap { $0.rows.map(\.id) }
+        (askQuestion == nil ? [] : [Self.askRow])
+            + results.groups.flatMap { $0.rows.map(\.id) }
             + (results.weaker.isEmpty ? [] : [Self.weakerToggle])
             + (showWeaker ? results.weaker.map(\.id) : [])
     }
@@ -182,11 +248,15 @@ final class SearchPanelController {
         typedAt = Date()
         navigated = false
         meaningTask?.cancel()
+        // A new question ends the answer in flight (at its next token), and the old answer leaves with the old query.
+        askCancellation?.stop()
+        ask = nil
         let typed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let codeText = CodeQuery.text(of: typed)
         isCode = codeText != nil
         let code = isCode
         let text = codeText ?? typed
+        askQuestion = text.isEmpty ? nil : text
         guard !typed.isEmpty else {
             results = .empty
             selection = nil
@@ -242,9 +312,10 @@ final class SearchPanelController {
         // Code is one group: it gets the room of all of them.
         results = ResultSet(hits, query: query, rowsPerGroup: isCode ? Self.rowsPerGroup * 3 : Self.rowsPerGroup)
         if !navigated { showWeaker = false }
-        // Follow the top hit until you pick something with the arrow keys.
+        // Follow the top hit until you pick something with the arrow keys (the ask row is there, but never the
+        // default).
         if !navigated || !rowIDs.contains(where: { $0 == selection }) {
-            selection = rowIDs.first
+            selection = rowIDs.first { $0 != Self.askRow }
         }
         self.phase = phase
         resizeWindow()
@@ -320,7 +391,11 @@ final class SearchPanelController {
         let previewing = QLPreviewPanel.sharedPreviewPanelExists() && QLPreviewPanel.shared().isVisible
         switch event.keyCode {
         case 53:  // Esc
-            if previewing { QLPreviewPanel.shared().orderOut(nil) } else { dismiss() }
+            // The first Escape stops an answer under way (it stays on screen, saying "Stopped"); the next one
+            // closes the panel.
+            if let ask, ask.phase == .searching || ask.phase == .loading || ask.phase == .generating {
+                stopAsk()
+            } else if previewing { QLPreviewPanel.shared().orderOut(nil) } else { dismiss() }
             return true
         case 125, 126:  // ↓ ↑
             guard modifiers.isEmpty else { return false }
@@ -328,7 +403,9 @@ final class SearchPanelController {
             navigated = true
             return true
         case 36, 76:  // ↩, enter
-            if selection == Self.weakerToggle, modifiers.isEmpty {
+            if selection == Self.askRow, modifiers.isEmpty {
+                startAsk()
+            } else if selection == Self.weakerToggle, modifiers.isEmpty {
                 toggleWeaker()
             } else if modifiers == .command {
                 revealSelected()
@@ -419,6 +496,118 @@ final class SearchPanelController {
         query = text
     }
 
+    // MARK: Asking (the chat model over the index)
+
+    /// ↩ on the ✦ row (or its second click): ask the question. Qwen3 answers over the best matches; the answer
+    /// streams into the preview pane. One question at a time: one under way is left be.
+    func startAsk() {
+        guard let question = askQuestion, !question.isEmpty, phase != .codeOff else { return }
+        if let ask, ask.phase == .searching || ask.phase == .loading || ask.phase == .generating { return }
+        if LlamaChatModels.locate() == nil {
+            // Qwen3 isn't on this computer yet: offer its one-time download (about 2.5 GB) instead of answering.
+            let state = AskState()
+            state.question = question
+            state.phase = .missingModel
+            ask = state
+            resizeWindow()
+            return
+        }
+        let state = AskState()
+        state.question = question
+        ask = state
+        let cancellation = AskCancellation()
+        askCancellation = cancellation
+        let code = isCode
+        let askedAt = Date()
+        Task {
+            do {
+                let answer = try await engine.ask(question: question, code: code,
+                                                  onState: { phase in
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            guard self.ask === state else { return }
+                            state.phase = Self.askPhase(of: phase)
+                        }
+                    }
+                },
+                                                  onToken: { piece in
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            guard self.ask === state else { return }
+                            state.text += piece
+                        }
+                    }
+                },
+                                                  isCancelled: { cancellation.isStopped })
+                guard self.ask === state else { return }
+                state.text = answer.answer
+                state.sources = answer.sources.map { AskState.Source(path: $0.path, kind: $0.kind, segment: $0.segment) }
+                state.stopped = answer.stopped
+                state.phase = .done
+                log("ask \"\(question)\": \(answer.stopped ? "stopped" : "answered") "
+                    + "(\(answer.sources.count) sources) in \(ms(since: askedAt))")
+            } catch is CancellationError {
+                // Stopped before the answer got going (Stop, Escape, a new question): what's streamed is all there was.
+                guard self.ask === state else { return }
+                state.stopped = true
+                state.phase = .done
+            } catch is Engine.AskError {
+                // The model went missing between the check and the load, or there was nothing to ask: the pane
+                // offers the download again.
+                guard self.ask === state else { return }
+                state.phase = .missingModel
+            } catch {
+                guard self.ask === state else { return }
+                state.error = String(describing: error)
+                state.phase = .failed
+                log("ask \"\(question)\": \(state.error ?? "?")")
+            }
+        }
+        resizeWindow()
+    }
+
+    /// The engine's ask state as the pane's phase.
+    private static func askPhase(of state: String) -> AskState.Phase {
+        switch state {
+        case "searching": .searching
+        case "loading": .loading
+        default: .generating
+        }
+    }
+
+    /// Stop (the pane's button) and the first Escape: the answer ends at its next token; what's streamed stays.
+    func stopAsk() {
+        askCancellation?.stop()
+    }
+
+    /// A click on the ✦ row: selects it; ↩, or the click once it's selected, starts the question.
+    func selectAsk() {
+        selection = Self.askRow
+        navigated = true
+    }
+
+    /// "Download Qwen3": the chat model's one-time download (about 2.5 GB), from the panel, with its progress in the
+    /// pane. When it's done the pane says ↩ asks again.
+    func downloadChatModel() {
+        guard ask != nil else { return }
+        ask?.phase = .downloading
+        model.chatDownload.onReady = { [weak self] in
+            // The download's callbacks arrive on the main thread.
+            MainActor.assumeIsolated {
+                guard let self, let ask = self.ask, ask.phase == .downloading else { return }
+                ask.phase = .ready
+            }
+        }
+        model.chatDownload.start()
+        resizeWindow()
+    }
+
+    /// A source chip: the file the answer leaned on, opened in its app.
+    func openSource(_ path: String) {
+        hide()
+        NSWorkspace.shared.open(URL(fileURLWithPath: path))
+    }
+
     /// Esc: hide, and give the keyboard back to the app you came from (at once: the fade doesn't hold it).
     private func dismiss() {
         // Hiding the app gives the keyboard back at once; the panel is left out of it so that it can still fade. So are
@@ -472,7 +661,8 @@ final class SearchPanelController {
     }
 
     private var desiredHeight: CGFloat {
-        query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Self.fieldHeight : Self.expandedHeight
+        query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Self.fieldHeight
+            : ask != nil ? Self.askHeight : Self.expandedHeight
     }
 
     /// Centered on the screen with the pointer, a little above the middle, like Spotlight.

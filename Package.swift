@@ -62,7 +62,7 @@ let appTargets: [Target] = [
     // "CornerDesk": on a case-insensitive disk it would collide with the `cornerdesk` CLI binary.)
     .executableTarget(
         name: "CornerDeskApp",
-        dependencies: ["CornerKit", .product(name: "Sparkle", package: "Sparkle")],
+        dependencies: ["CornerKit", "LlamaRuntime", .product(name: "Sparkle", package: "Sparkle")],
         swiftSettings: [.defaultIsolation(MainActor.self)],
         linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]
     ),
