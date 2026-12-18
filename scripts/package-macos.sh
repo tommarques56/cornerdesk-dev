@@ -33,6 +33,16 @@ fi
 resources='{"helper/":"helper/"}'
 (cd shell/src-tauri && npx --yes "@tauri-apps/cli@$TAURI_CLI" build --bundles app \
   --config "{\"bundle\":{\"resources\":$resources$signing}}")
+# The bundle's signature: Tauri's bundler leaves the app without one unless an identity is set, and a bundle only
+# linker-signed is what Gatekeeper calls damaged ("app is damaged and can't be opened"). Check the signature the
+# bundler made; when it doesn't hold (no Developer ID in the environment), sign the helper and the app ad-hoc so the
+# bundle carries a valid one — a Developer ID signature passes the check and is kept as it is.
+APP=shell/src-tauri/target/release/bundle/macos/CornerDesk.app
+if ! codesign --verify --deep --strict "$APP" 2>/dev/null; then
+  codesign --force --sign - "$APP/Contents/Resources/helper/cornerdesk"
+  codesign --force --sign - "$APP"
+  codesign --verify --deep --strict "$APP"
+fi
 # The DMG the same way scripts/release.sh makes the Mac app's: the app beside a link to /Applications. (Tauri's own
 # DMG step runs AppleScript in the Finder, which fails wherever there's no window server.)
 VERSION=$(python3 -c "import json; print(json.load(open('shell/src-tauri/tauri.conf.json'))['version'])")
